@@ -1276,43 +1276,11 @@ def generate_from_pdfs_api():
         primary_text = pdf_info[0]['text']
         
         # Use AI to extract company info and generate proper SEO
-        from ..utils.deepseek_client import call_deepseek
-        
-        def call_deepseek_chat(messages, max_tokens=500, temperature=0.5):
-            """Helper to call DeepSeek chat API."""
-            import os
-            import requests
-            
-            api_key = os.environ.get('DEEPSEEK_API_KEY')
-            if not api_key:
-                return None
-            
-            url = "https://api.deepseek.com/v1/chat/completions"
-            headers = {
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json"
-            }
-            data = {
-                "model": "deepseek-chat",
-                "messages": messages,
-                "max_tokens": max_tokens,
-                "temperature": temperature
-            }
-            
-            try:
-                response = requests.post(url, headers=headers, json=data, timeout=60)
-                response.raise_for_status()
-                return response.json()['choices'][0]['message']['content'].strip()
-            except Exception as e:
-                current_app.logger.error(f"DeepSeek API error: {e}")
-                return None
-        
-        import os
-        client_available = bool(os.environ.get('DEEPSEEK_API_KEY'))
-        
-        if not client_available:
-            return jsonify({'error': 'AI service not available - DEEPSEEK_API_KEY not set'}), 500
-        
+        from ..utils.llm_provider import active_provider, complete as call_deepseek_chat
+
+        if active_provider() is None:
+            return jsonify({'error': 'AI service provider is not configured'}), 500
+
         # Extract company name and ticker from PDF content
         extraction_messages = [
             {"role": "system", "content": "You are a financial data extraction expert. Extract company name and ticker from research documents accurately."},
