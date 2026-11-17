@@ -14,6 +14,8 @@ import re
 from typing import Optional, Dict, Any, List
 from flask import current_app
 
+from .llm_provider import active_provider, complete
+
 logger = logging.getLogger(__name__)
 
 
@@ -60,9 +62,8 @@ def generate_seo_from_content(title: str, content: str, languages: List[str] = N
     Returns:
         Dictionary with SEO metadata for all requested languages
     """
-    api_key = current_app.config.get('DEEPSEEK_API_KEY')
-    if not api_key:
-        logger.warning("DeepSeek API key not configured")
+    if active_provider() is None:
+        logger.warning("Active LLM provider is not configured")
         return generate_fallback_seo_all_languages(title, content, languages)
     
     if languages is None:
@@ -194,9 +195,8 @@ def generate_article_from_document(doc_text: str, doc_type: str = 'pdf',
     Returns:
         Dictionary with title, content, seo metadata, and image keywords
     """
-    api_key = current_app.config.get('DEEPSEEK_API_KEY')
-    if not api_key:
-        logger.warning("DeepSeek API key not configured")
+    if active_provider() is None:
+        logger.warning("Active LLM provider is not configured")
         return _fallback_document_conversion(doc_text)
     
     # Limit document length to avoid token limits
@@ -320,36 +320,12 @@ def _fallback_document_conversion(doc_text: str) -> Dict[str, Any]:
 
 
 def call_deepseek(prompt: str, max_tokens: int = 500, temperature: float = 0.3) -> Optional[str]:
-    """Make a request to DeepSeek chat completions API."""
-    api_key = current_app.config.get('DEEPSEEK_API_KEY')
-    if not api_key:
-        return None
-    
-    url = "https://api.deepseek.com/v1/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json"
-    }
-    payload = {
-        "model": "deepseek-chat",
-        "messages": [
-            {"role": "user", "content": prompt}
-        ],
-        "max_tokens": max_tokens,
-        "temperature": temperature
-    }
-    
-    try:
-        logger.debug(f"Calling DeepSeek API with prompt length: {len(prompt)}")
-        resp = requests.post(url, headers=headers, json=payload, timeout=60)
-        resp.raise_for_status()
-        data = resp.json()
-        response_text = data['choices'][0]['message']['content'].strip()
-        logger.debug(f"DeepSeek API response received, length: {len(response_text)}")
-        return response_text
-    except Exception as e:
-        logger.error(f"DeepSeek API error: {e}")
-        return None
+    """Complete a blog request with the active provider."""
+    return complete(
+        [{"role": "user", "content": prompt}],
+        max_tokens=max_tokens,
+        temperature=temperature,
+    )
 
 
 # =============================================================================
