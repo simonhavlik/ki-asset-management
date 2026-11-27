@@ -530,7 +530,14 @@ class CsvImporter:
         mapping = AnalystMapping.query.filter_by(analyst_name=name).first()
         if mapping and mapping.user_id:
             return User.query.get(mapping.user_id)
-        
+
+        # The analyst may have registered before their first analysis, under an
+        # address that is not derived from their name.
+        from .account_linking import account_for_analyst_name
+        user = account_for_analyst_name(name)
+        if user:
+            return user
+
         # Create placeholder user (inactive until they register)
         user = User(
             email=email,

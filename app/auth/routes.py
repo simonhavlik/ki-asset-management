@@ -71,17 +71,25 @@ def register():
                 flash('An activation code has been sent to your email.', 'success')
                 log_activity(existing_user, 'registration_resent')
                 return redirect(url_for('auth.login'))
-        # Create new inactive user with normalized email
         is_admin = normalized_email == normalize_email(current_app.config['ADMIN_EMAIL'])
-        new_user = User(
-            email=normalized_email,
-            full_name=form.full_name.data,
-            is_active=False,
-            email_verified=False,
-            is_admin=is_admin
-        )
+        # The analyst may already exist as a placeholder from the Notion import under a
+        # name-derived address; the model decides whether this address is that person.
+        from ..utils.account_linking import claim_placeholder_for_registration
+        new_user = claim_placeholder_for_registration(normalized_email, form.full_name.data)
+        if new_user is not None:
+            new_user.is_admin = new_user.is_admin or is_admin
+            new_user.email_verified = False
+        else:
+            # Create new inactive user with normalized email
+            new_user = User(
+                email=normalized_email,
+                full_name=form.full_name.data,
+                is_active=False,
+                email_verified=False,
+                is_admin=is_admin
+            )
+            db.session.add(new_user)
         new_user.set_password(form.password.data)
-        db.session.add(new_user)
         db.session.commit()
         token = create_password_reset_token(new_user, token_type='registration')
         send_password_setup_email(new_user, token, background=True)
