@@ -24,7 +24,8 @@ class BallotForm(FlaskForm):
 
 
 class EligibilityForm(FlaskForm):
-    mode = SelectField(choices=[('board', 'Board approval'), ('approved', 'Approved analyses')], validators=[InputRequired()])
+    mode = SelectField(choices=[('board', 'Board approval'), ('approved', 'Approved analyses'),
+                                ('any', 'No restriction')], validators=[InputRequired()])
 
 
 class WithdrawForm(FlaskForm):

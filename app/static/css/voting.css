@@ -31,3 +31,33 @@
 .voting-approved [aria-sort="descending"] [data-sort-analysis-date]::after { content: ' ↓'; }
 .voting-approved [aria-sort="ascending"] [data-sort-analysis-date]::after { content: ' ↑'; }
 .voting-approved [aria-sort] [data-sort-analysis-date] { color: #17683e; }
+
+/* 2026-11-27 compact list: several proposals on one screen, files and timing visible in the row */
+.voting-page{padding-top:14px}.voting-header{margin-bottom:2px}.voting-header h1{font-size:22px;margin:2px 0}
+.voting-tabs{margin:8px 0 6px}.voting-tabs a{padding:7px 0}.voting-rule{margin-bottom:8px}.voting-list-heading{margin-bottom:6px}
+.ballot-row{grid-template-columns:minmax(260px,1fr) 96px 200px minmax(250px,300px);padding:8px 12px;gap:6px 14px;align-items:start}
+.ballot-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px}
+.ballot-title>a{font-size:14px;font-weight:600;color:#224c36;text-decoration:none}
+.ballot-stock .ballot-title small{display:inline;margin:0;font-size:10px}
+.ballot-author{font-size:11px;color:#5d7464}
+.ballot-origin{font-size:9.5px;line-height:1;padding:3px 6px;border-radius:9px;letter-spacing:.2px;white-space:nowrap}
+.ballot-origin.analyst{background:#e4f3e8;color:#1f6b40}.ballot-origin.third{background:#f6efe1;color:#7a5a18}
+.ballot-stock p.ballot-rationale{font-size:11.5px;line-height:1.4;margin:3px 0 0;max-height:none;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal}
+.ballot-files{display:flex;flex-wrap:wrap;gap:3px 10px;list-style:none;padding:0;margin:4px 0 0}
+.ballot-files a{display:inline-flex;gap:3px;max-width:240px;font-size:10.5px;color:#267347;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ballot-files a:hover{text-decoration:underline}
+.ballot-score{gap:14px}.ballot-score strong{font-size:19px;line-height:1.1}.ballot-score span{font-size:9px}
+dl.ballot-window{display:grid;grid-template-columns:auto 1fr;gap:1px 8px;margin:0;font-size:11px}
+dl.ballot-window>div{display:contents}dl.ballot-window dt{font-weight:400;font-size:10px;color:#6b7f70}dl.ballot-window dd{margin:0;font-variant-numeric:tabular-nums}
+dl.ballot-window .ballot-left dd strong{font-size:13px;color:#1f6b40}
+.ballot-actions form{gap:4px}.ballot-actions button{padding:4px 8px}
+.ballot-links{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;margin-top:4px}
+.ballot-links .ballot-detail-link{margin:0}.ballot-links .ballot-edit-toggle{margin:0;border:0;padding:0;background:none;font-size:10px}
+.ballot-delete{display:inline}.ballot-delete .ballot-remove{font-size:10px;color:#a1464e;padding:0}
+.voting-page form.ballot-delete .btn{margin:-8px 0 18px}
+.ballot-owner{padding-top:4px}.ballot-editor{padding-top:6px}
+@media(max-width:1000px){.ballot-row{grid-template-columns:minmax(150px,1fr) 90px 170px}.ballot-actions{flex-wrap:wrap}}
+@media(max-width:550px){.ballot-row{grid-template-columns:1fr 84px;padding:8px 10px}dl.ballot-window{grid-column:1/-1;grid-template-columns:repeat(3,auto 1fr)}.ballot-files a{max-width:160px}}
+.ballot-actions .ballot-owner{grid-column:auto;border-top:0;padding:2px 0 0;margin-top:2px;font-size:10px}
+.ballot-actions .ballot-owner[open]{border-top:1px solid #e4ece6;padding-top:5px}
+.ballot-actions .ballot-owner form{margin:4px 8px 0 0}

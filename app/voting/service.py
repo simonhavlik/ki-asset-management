@@ -10,7 +10,7 @@ from ..models import (Analysis, Company, CompanyTickerMapping, Vote, SystemSetti
                       PurchaseRecommendationAttachment as Attachment,
                       analysis_analysts)
 
-MODES = ('board', 'approved')
+MODES = ('board', 'approved', 'any')
 
 
 def eligibility_mode():
@@ -28,7 +28,9 @@ def eligible_analyses(mode=None, author_id=None):
         CompanyTickerMapping.is_other_event.is_(True)).exists()
     query = db.session.query(Analysis, func.coalesce(board.c.yes, 0), func.coalesce(board.c.no, 0)).join(
         Company, Company.id == Analysis.company_id).outerjoin(board, board.c.analysis_id == Analysis.id).filter(
-        Analysis.status.in_(['On Watchlist', 'Portfolio']), Analysis.analysis_date <= date.today(), ~other)
+        Analysis.analysis_date <= date.today(), ~other)
+    if mode != 'any':
+        query = query.filter(Analysis.status.in_(['On Watchlist', 'Portfolio']))
     if mode == 'board':
         query = query.filter(func.coalesce(board.c.yes, 0) > func.coalesce(board.c.no, 0))
     if author_id is not None:
@@ -80,5 +82,31 @@ def proposal_rows(user_id, history=False, page=1, now=None):
         query = query.filter(condition).order_by(func.coalesce(counts.c.yes, 0).desc(), Proposal.expires_at, Proposal.id)
     total = query.count()
     rows = query.options(joinedload(Proposal.analysis).joinedload(Analysis.company), joinedload(Proposal.author)).offset((page-1)*25).limit(25).all()
+    ids = [p.id for p, *_ in rows]
+    files = {}
+    for a in Attachment.query.filter(Attachment.recommendation_id.in_(ids)).order_by(Attachment.created_at).all() if ids else []:
+        files.setdefault(a.recommendation_id, []).append(a)
+    own = analyst_authors([p for p, *_ in rows])
     return [dict(proposal=p, yes=yes, no=no, mine=mine_vote, expires_local=local_time(p.expires_at),
-                 created_local=local_time(p.created_at),attachment_count=file_count) for p, yes, no, mine_vote, file_count in rows], total
+                 created_local=local_time(p.created_at), attachment_count=file_count,
+                 attachments=files.get(p.id, []), days_left=days_left(p, now),
+                 by_analyst=(p.analysis_id, p.author_id) in own)
+            for p, yes, no, mine_vote, file_count in rows], total
+
+
+def days_left(proposal, now=None):
+    """Whole days until expiry, rounded up so 'expires today' still reads as 1."""
+    if not active(proposal, now):
+        return 0
+    remaining = proposal.expires_at - (now or datetime.utcnow())
+    return remaining.days + (1 if remaining.seconds or remaining.microseconds else 0)
+
+
+def analyst_authors(proposals):
+    """(analysis_id, user_id) pairs where the proposer is one of the analysis' own analysts."""
+    analysis_ids = {p.analysis_id for p in proposals}
+    if not analysis_ids:
+        return set()
+    return {(aid, uid) for aid, uid in db.session.query(
+        analysis_analysts.c.analysis_id, analysis_analysts.c.user_id).filter(
+        analysis_analysts.c.analysis_id.in_(analysis_ids), analysis_analysts.c.role == 'analyst')}

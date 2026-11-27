@@ -10,8 +10,8 @@ from ..models import (Analysis, SystemSettings, PurchaseRecommendation as Propos
 from .forms import (AttachmentForm, BallotForm, EditRecommendationForm, EligibilityForm,
                     ExtendForm, RecommendationForm, WithdrawForm)
 from . import storage
-from .service import (active, analyst_vote_counts, eligibility_mode, eligible_analyses, local_time,
-                      proposal_rows)
+from .service import (active, analyst_authors, analyst_vote_counts, days_left, eligibility_mode,
+                      eligible_analyses, local_time, proposal_rows)
 
 voting_bp = Blueprint('voting', __name__)
 
@@ -70,7 +70,7 @@ def page_context(history=False):
                 proposable=proposable, can_administer=can_administer(),
                 can_propose=bool(proposable-active_owned),
                 csrf_form=WithdrawForm(), create_form=RecommendationForm(),
-                notice=request.args.get('notice') if request.args.get('notice') in ('created','voted','removed','extended','renewed','withdrawn','settings_saved') else None)
+                notice=request.args.get('notice') if request.args.get('notice') in ('created','voted','removed','extended','renewed','withdrawn','deleted','settings_saved') else None)
 
 
 @voting_bp.get('/')
@@ -244,6 +244,33 @@ def withdraw(proposal_id):
     return outcome('withdrawn',history=True)
 
 
+@voting_bp.post('/<int:proposal_id>/delete')
+def delete(proposal_id):
+    """Remove a published proposal entirely: the author their own, an administrator any."""
+    form = WithdrawForm()
+    if not form.validate_on_submit(): return outcome('invalid',400)
+    p = locked_proposal(proposal_id)
+    if not can_edit_proposal(p): abort(403)
+    from ..models import ActivityLog
+    was_active = active(p)
+    keys = [a.object_key for a in Attachment.query.filter_by(recommendation_id=p.id).all()]
+    company = p.analysis.company.name if p.analysis and p.analysis.company else str(p.company_id)
+    Attachment.query.filter_by(recommendation_id=p.id).delete(synchronize_session=False)
+    Ballot.query.filter_by(recommendation_id=p.id).delete(synchronize_session=False)
+    Event.query.filter_by(recommendation_id=p.id).delete(synchronize_session=False)
+    db.session.add(ActivityLog(user_id=current_user.id, action='purchase_recommendation_deleted',
+                               details=f'#{p.id} {company} (author {p.author_id})'))
+    db.session.delete(p)
+    db.session.commit()
+    # Files go only after the rows are gone, so a failed commit never orphans a visible link.
+    for key in keys if storage.configured() else []:
+        try:
+            storage.delete_uploaded(key)
+        except Exception:
+            current_app.logger.warning('Could not delete R2 object of a removed recommendation')
+    return outcome('deleted', history=not was_active)
+
+
 @voting_bp.post('/settings')
 def settings():
     if not can_administer(): abort(403)
@@ -267,7 +294,8 @@ def detail(proposal_id):
     votes = Ballot.query.filter_by(recommendation_id=p.id).all()
     events = Event.query.options(joinedload(Event.actor)).filter_by(recommendation_id=p.id).order_by(Event.created_at,Event.id).all()
     return render_template('voting/detail.html',p=p,yes=sum(v.vote for v in votes),no=sum(not v.vote for v in votes),
-                           events=events,is_active=active(p),local_time=local_time,
+                           events=events,is_active=active(p),local_time=local_time,days_left=days_left(p),
+                           by_analyst=(p.analysis_id,p.author_id) in analyst_authors([p]),
                            attachments=Attachment.query.filter_by(recommendation_id=p.id).order_by(Attachment.created_at).all(),
                            attachment_form=AttachmentForm(),storage_ready=storage.configured(),
                            can_administer=can_administer(), can_edit=can_edit_proposal(p),
