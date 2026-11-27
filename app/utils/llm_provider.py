@@ -61,6 +61,9 @@ def complete(messages, max_tokens=500, temperature=0.5, timeout=60):
         headers["x-opencode-session"] = g.llm_session_id
         headers["User-Agent"] = "curl/8.5.0"
         payload["reasoning_effort"] = "off"
+    elif urlsplit(base).hostname == "api.deepseek.com":
+        # DeepSeek thinks at "high" by default, which eats small max_tokens budgets.
+        payload["reasoning_effort"] = "none"
     try:
         response = requests.post(
             f"{base}/chat/completions", headers=headers, json=payload,
