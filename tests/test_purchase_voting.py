@@ -562,3 +562,58 @@ def test_board_costs_are_recorded_per_purchase_without_recalculation(voting_case
     finally:
         db.session.delete(db.session.get(PortfolioPurchase, purchase_id))
         db.session.commit()
+
+
+def test_author_and_admin_delete_proposal_with_files_votes_and_history(voting_case,fake_attachment_storage):
+    import io
+    from app.models import ActivityLog
+    app,author,voter,admin,a=voting_case
+    owner=client_for(app,author);p=create(owner,a['approved'])
+    owner.post(f'/voting/{p.id}/attachments',data={'file':(io.BytesIO(b'%PDF-1.4\nx\n%%EOF'),'teze.pdf')})
+    client_for(app,voter).post(f'/voting/{p.id}/vote',data={'vote':'yes'})
+    pid=p.id;assert fake_attachment_storage.objects
+    listing=client_for(app,voter).get('/voting/').get_data(as_text=True)
+    # Files are listed in the row itself; only the author/admin sees the delete control.
+    assert 'teze.pdf' in listing and f'/voting/{pid}/delete' not in listing
+    assert client_for(app,voter).post(f'/voting/{pid}/delete').status_code==403
+    assert f'/voting/{pid}/delete' in client_for(app,author).get('/voting/').get_data(as_text=True)
+    response=client_for(app,author).post(f'/voting/{pid}/delete')
+    assert response.status_code==303 and 'notice=deleted' in response.location
+    db.session.expire_all()
+    assert db.session.get(Proposal,pid) is None and Ballot.query.filter_by(recommendation_id=pid).count()==0
+    assert Event.query.filter_by(recommendation_id=pid).count()==0 and Attachment.query.filter_by(recommendation_id=pid).count()==0
+    assert fake_attachment_storage.objects=={}
+    assert ActivityLog.query.filter_by(user_id=author.id,action='purchase_recommendation_deleted').count()==1
+    # An administrator can remove anyone's proposal, including expired ones in history.
+    other=create(client_for(app,voter),a['other_author'])
+    other.expires_at=datetime.utcnow()-timedelta(minutes=1);db.session.commit()
+    response=client_for(app,admin).post(f'/voting/{other.id}/delete')
+    assert response.status_code==303 and '/voting/history' in response.location
+    db.session.expire_all();assert db.session.get(Proposal,other.id) is None
+
+
+def test_no_restriction_mode_allows_any_published_analysis(voting_case):
+    from app.voting.service import eligible_analyses
+    app,author,voter,admin,a=voting_case
+    assert client_for(app,admin).post('/voting/settings',data={'mode':'any'}).status_code==303
+    owned={row[0].id for row in eligible_analyses(author_id=author.id)}
+    for key in ['approved','second','tie','rejected','neutral']:
+        assert a[key].id in owned,key
+    # Still never future analyses, other events or opponent-only participation.
+    for key in ['future','event','opponent','other_author']:
+        assert a[key].id not in owned,key
+    html=client_for(app,admin).get('/voting/').get_data(as_text=True)
+    assert 'value="any" selected' in html
+
+
+def test_row_shows_days_left_publication_and_proposer_origin(voting_case):
+    app,author,voter,admin,a=voting_case
+    mine=create(client_for(app,author),a['approved'],10)
+    foreign=create(client_for(app,admin),a['other_author'],7)
+    html=client_for(app,voter).get('/voting/').get_data(as_text=True)
+    own_row=html.split(f'id="proposal-{mine.id}"')[1].split('</article>')[0]
+    third_row=html.split(f'id="proposal-{foreign.id}"')[1].split('</article>')[0]
+    assert 'voting.by_analyst' in own_row and 'voting.by_third_party' not in own_row
+    assert 'voting.by_third_party' in third_row
+    assert '<strong>10</strong>' in own_row and 'voting.published' in own_row
+    assert mine.created_at.strftime('%d.%m.%Y') in own_row

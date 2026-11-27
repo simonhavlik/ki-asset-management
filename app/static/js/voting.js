@@ -29,6 +29,15 @@
     });
   }
 
+  // Destructive forms ask first, in the page language.
+  document.addEventListener('submit', event => {
+    const form = event.target.closest('form[data-confirm]');
+    if (!form) return;
+    const lang = window.LANG;
+    const text = (lang && lang.texts[lang.current][form.dataset.confirm]) || form.dataset.confirmText;
+    if (!window.confirm(text)) event.preventDefault();
+  });
+
   const list = document.querySelector('[data-ballot-list]');
   if (!list) return;
 
@@ -54,7 +63,7 @@
 
   function isInteracting() {
     return document.hidden || list.contains(document.activeElement)
-      || list.querySelector('[data-edit-toggle][aria-expanded="true"]');
+      || list.querySelector('[data-edit-toggle][aria-expanded="true"], details[open]');
   }
 
   let busy = false;
