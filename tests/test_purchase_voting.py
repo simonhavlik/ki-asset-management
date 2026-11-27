@@ -617,3 +617,54 @@ def test_row_shows_days_left_publication_and_proposer_origin(voting_case):
     assert 'voting.by_third_party' in third_row
     assert '<strong>10</strong>' in own_row and 'voting.published' in own_row
     assert mine.created_at.strftime('%d.%m.%Y') in own_row
+
+
+def test_opportunity_for_new_unvoted_and_foreign_companies(voting_case):
+    app,author,voter,admin,a=voting_case
+    client=client_for(app,voter)
+    tag=a['approved'].company.name.split()[-1]
+    # 1) a company the club has never analysed
+    r=client.post('/voting/opportunity',data=dict(company_name=f'  Nová   firma {tag} ',ticker='nf',days=10,rationale='Levná'))
+    assert r.status_code==303,r.get_data(as_text=True)
+    new=Proposal.query.filter_by(author_id=voter.id,opportunity_name=f'Nová firma {tag}').one()
+    assert new.kind=='opportunity' and new.analysis_id is None and new.company_id is None and new.ticker=='NF'
+    assert client_for(app,voter).post('/voting/opportunity',data=dict(company_name=f'nová firma {tag}',days=10)).status_code==409
+    # 2) another analyst's analysis, and 3) one the Board rejected: both link to the existing analysis
+    for key in ['approved','rejected']:
+        r=client_for(app,voter).post('/voting/opportunity',data=dict(company_name=a[key].company.name.upper(),days=14))
+        assert r.status_code==303
+        p=Proposal.query.filter_by(author_id=voter.id,company_id=a[key].company_id).one()
+        assert p.kind=='opportunity' and p.analysis_id==a[key].id
+    assert Proposal.query.filter_by(author_id=voter.id,company_id=a['rejected'].company_id).one().board_no==1
+    # the author's own unapproved analysis is an opportunity too, labelled as not yet approved
+    client_for(app,author).post('/voting/opportunity',data=dict(company_name=a['tie'].company.name,days=7))
+    html=client_for(app,admin).get('/voting/').get_data(as_text=True)
+    def row(p):return html.split(f'id="proposal-{p.id}"')[1].split('</article>')[0]
+    assert 'voting.opportunity_new' in row(new) and 'is-opportunity' in html.split(f'id="proposal-{new.id}"')[0][-80:]
+    foreign=Proposal.query.filter_by(author_id=voter.id,company_id=a['approved'].company_id).one()
+    assert 'voting.opportunity_foreign' in row(foreign) and 'voting.by_third_party' not in row(foreign)
+    own=Proposal.query.filter_by(author_id=author.id,company_id=a['tie'].company_id).one()
+    assert 'voting.opportunity_unvoted' in row(own)
+    assert f'Nová firma {tag}' in client_for(app,voter).get(f'/voting/{new.id}').get_data(as_text=True)
+    # Opportunities vote, expire, renew and delete like any proposal.
+    assert client_for(app,author).post(f'/voting/{new.id}/vote',data={'vote':'yes'}).status_code==303
+    new.expires_at=datetime.utcnow()-timedelta(minutes=1);db.session.commit()
+    assert client_for(app,voter).post(f'/voting/{new.id}/renew',data={'days':7}).status_code==303
+    db.session.expire_all();assert db.session.get(Proposal,new.id).expires_at>datetime.utcnow()
+    assert Ballot.query.filter_by(recommendation_id=new.id).count()==1
+    assert client_for(app,voter).post(f'/voting/{new.id}/delete').status_code==303
+
+
+@pytest.mark.parametrize('data',[dict(company_name='',days=14),dict(company_name='X',days=3),dict(company_name='X'*121,days=14)])
+def test_opportunity_validation(voting_case,data):
+    app,author,voter,admin,a=voting_case
+    assert client_for(app,voter).post('/voting/opportunity',data=data).status_code==400
+    assert Proposal.query.filter_by(author_id=voter.id).count()==0
+
+
+def test_overview_pages_show_large_voting_button(voting_case):
+    app,author,voter,admin,a=voting_case
+    create(client_for(app,author),a['approved'])
+    for user,path in [(voter,'/analyst/'),(voter,'/analyst/overview'),(admin,'/admin/')]:
+        html=client_for(app,user).get(path,follow_redirects=True).get_data(as_text=True)
+        assert 'class="voting-cta" href="/voting/"' in html,path

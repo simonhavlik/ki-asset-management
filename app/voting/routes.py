@@ -8,12 +8,20 @@ from ..models import (Analysis, SystemSettings, PurchaseRecommendation as Propos
                       PurchaseRecommendationVote as Ballot, PurchaseRecommendationEvent as Event,
                       PurchaseRecommendationAttachment as Attachment)
 from .forms import (AttachmentForm, BallotForm, EditRecommendationForm, EligibilityForm,
-                    ExtendForm, RecommendationForm, WithdrawForm)
+                    ExtendForm, OpportunityForm, RecommendationForm, WithdrawForm)
 from . import storage
-from .service import (active, analyst_authors, analyst_vote_counts, days_left, eligibility_mode,
-                      eligible_analyses, local_time, proposal_rows)
+from .service import (active, analyst_authors, analyst_vote_counts, board_counts, days_left,
+                      eligibility_mode, eligible_analyses, local_time, opportunity_companies,
+                      opportunity_reason, opportunity_target, proposal_rows)
 
 voting_bp = Blueprint('voting', __name__)
+
+
+@voting_bp.app_context_processor
+def voting_entry_point():
+    def active_proposal_count():
+        return Proposal.query.filter(Proposal.withdrawn_at.is_(None), Proposal.expires_at > datetime.utcnow()).count()
+    return dict(active_proposal_count=active_proposal_count)
 
 
 @voting_bp.before_request
@@ -70,6 +78,7 @@ def page_context(history=False):
                 proposable=proposable, can_administer=can_administer(),
                 can_propose=bool(proposable-active_owned),
                 csrf_form=WithdrawForm(), create_form=RecommendationForm(),
+                opportunity_form=OpportunityForm(), opportunity_names=opportunity_companies(),
                 notice=request.args.get('notice') if request.args.get('notice') in ('created','voted','removed','extended','renewed','withdrawn','deleted','settings_saved') else None)
 
 
@@ -134,7 +143,7 @@ def propose():
         if error:
             return outcome(error, 409)
     if previous:
-        renew_proposal(previous, form.days.data, mode, yes, no, now, form.rationale.data, analysis.id)
+        renew_proposal(previous, form.days.data, mode, yes, no, now, form.rationale.data, analysis.id, kind='analysis')
         db.session.commit()
         return finish_proposal(previous.id, 'renewed', form.file.data, metadata)
     p = Proposal(analysis_id=analysis.id, company_id=analysis.company_id, author_id=current_user.id, created_at=now,
@@ -157,17 +166,73 @@ def finish_proposal(proposal_id, notice, file, metadata):
                             _anchor='attachments'), code=303)
 
 
-def renew_proposal(p, days, mode, yes, no, now, rationale=None, analysis_id=None):
+def renew_proposal(p, days, mode, yes, no, now, rationale=None, analysis_id=None, kind=None):
     ballots = Ballot.query.filter_by(recommendation_id=p.id).all()
     event(p, 'renewed', previous_start=p.window_started_at.isoformat(),
           previous_expiry=p.expires_at.isoformat(), previous_rationale=p.rationale,
           previous_mode=p.eligibility_mode, previous_analysis_id=p.analysis_id, previous_board_yes=p.board_yes,
           previous_board_no=p.board_no, carried_yes=sum(v.vote for v in ballots),
-          carried_no=sum(not v.vote for v in ballots), expires_at=(now+timedelta(days=days)).isoformat())
+          carried_no=sum(not v.vote for v in ballots), expires_at=(now+timedelta(days=days)).isoformat(),
+          previous_kind=p.kind)
     p.window_started_at=now; p.expires_at=now+timedelta(days=days); p.withdrawn_at=None
     p.eligibility_mode=mode; p.board_yes=yes; p.board_no=no
     if analysis_id is not None: p.analysis_id=analysis_id
+    if kind is not None: p.kind=kind
     if rationale and rationale.strip(): p.rationale=rationale.strip()
+
+
+@voting_bp.post('/opportunity')
+def propose_opportunity():
+    """Any company, outside the eligibility rule; always labelled as an opportunity."""
+    form = OpportunityForm()
+    if not form.validate_on_submit():
+        return outcome('invalid_opportunity', 400)
+    name = ' '.join(form.company_name.data.split())
+    ticker = ' '.join((form.ticker.data or '').split()).upper() or None
+    metadata = None
+    if form.file.data:
+        if not storage.configured():
+            return outcome('attachment_unavailable', 503)
+        try:
+            metadata = storage.validate_upload(form.file.data)
+        except ValueError as exc:
+            return outcome(str(exc), 400)
+    from ..models import Company
+    company, analysis = opportunity_target(name)
+    now = datetime.utcnow()
+    days = form.days.data
+    rationale = (form.rationale.data or '').strip()
+    if company is not None:
+        db.session.query(Company).filter_by(id=company.id).with_for_update().first()
+        previous = Proposal.query.filter_by(company_id=company.id, author_id=current_user.id).with_for_update().first()
+    else:
+        previous = Proposal.query.filter(Proposal.company_id.is_(None), Proposal.author_id == current_user.id,
+                                         func.lower(Proposal.opportunity_name) == name.lower()).with_for_update().first()
+    if previous and active(previous, now):
+        return outcome('duplicate', 409)
+    if previous and metadata:
+        error = attachment_limits(previous.id, metadata)
+        if error:
+            return outcome(error, 409)
+    yes, no = board_counts(analysis.id if analysis else None)
+    if previous:
+        renew_proposal(previous, days, 'opportunity', yes, no, now, rationale,
+                       analysis.id if analysis else None, kind='opportunity')
+        if company is None:
+            previous.opportunity_ticker = ticker or previous.opportunity_ticker
+        db.session.commit()
+        return finish_proposal(previous.id, 'renewed', form.file.data, metadata)
+    p = Proposal(kind='opportunity', analysis_id=analysis.id if analysis else None,
+                 company_id=company.id if company else None,
+                 opportunity_name=None if company else name, opportunity_ticker=None if company else ticker,
+                 author_id=current_user.id, created_at=now, window_started_at=now,
+                 expires_at=now+timedelta(days=days), rationale=rationale,
+                 eligibility_mode='opportunity', board_yes=yes, board_no=no)
+    db.session.add(p); db.session.flush()
+    event(p, 'created', days=days, expires_at=p.expires_at.isoformat(), eligibility_mode='opportunity',
+          board_yes=yes, board_no=no, opportunity=name)
+    db.session.commit()
+    return finish_proposal(p.id, 'created', form.file.data, metadata)
 
 
 @voting_bp.post('/<int:proposal_id>/renew')
@@ -178,6 +243,11 @@ def renew(proposal_id):
     if p.author_id!=current_user.id: abort(403)
     now=datetime.utcnow()
     if active(p,now): return outcome('duplicate',409)
+    if p.is_opportunity:
+        yes,no=board_counts(p.analysis_id)
+        renew_proposal(p,form.days.data,'opportunity',yes,no,now)
+        db.session.commit()
+        return outcome('renewed')
     mode=eligibility_mode()
     candidates=eligible_analyses(mode, None if can_administer() else current_user.id)
     match=next(((a,yes,no) for a,yes,no in candidates if a.id==p.analysis_id),None)
@@ -254,7 +324,7 @@ def delete(proposal_id):
     from ..models import ActivityLog
     was_active = active(p)
     keys = [a.object_key for a in Attachment.query.filter_by(recommendation_id=p.id).all()]
-    company = p.analysis.company.name if p.analysis and p.analysis.company else str(p.company_id)
+    company = p.company_name
     Attachment.query.filter_by(recommendation_id=p.id).delete(synchronize_session=False)
     Ballot.query.filter_by(recommendation_id=p.id).delete(synchronize_session=False)
     Event.query.filter_by(recommendation_id=p.id).delete(synchronize_session=False)
@@ -296,6 +366,7 @@ def detail(proposal_id):
     return render_template('voting/detail.html',p=p,yes=sum(v.vote for v in votes),no=sum(not v.vote for v in votes),
                            events=events,is_active=active(p),local_time=local_time,days_left=days_left(p),
                            by_analyst=(p.analysis_id,p.author_id) in analyst_authors([p]),
+                           opportunity=opportunity_reason(p,(p.analysis_id,p.author_id) in analyst_authors([p])) if p.is_opportunity else None,
                            attachments=Attachment.query.filter_by(recommendation_id=p.id).order_by(Attachment.created_at).all(),
                            attachment_form=AttachmentForm(),storage_ready=storage.configured(),
                            can_administer=can_administer(), can_edit=can_edit_proposal(p),

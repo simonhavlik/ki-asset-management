@@ -23,6 +23,36 @@ def _ensure_blog_columns(app):
         app.logger.warning(f"Could not ensure blog_posts.doc_type: {e}")
 
 
+def _ensure_purchase_opportunity_columns(app):
+    """Opportunity proposals: a kind, a free-text company, and no required analysis."""
+    try:
+        from sqlalchemy import inspect, text
+        inspector = inspect(db.engine)
+        if 'purchase_recommendations' not in inspector.get_table_names():
+            return
+        columns = {c['name']: c for c in inspector.get_columns('purchase_recommendations')}
+        statements = []
+        # IF NOT EXISTS keeps two workers starting together from racing on Postgres.
+        guard = 'IF NOT EXISTS ' if db.engine.dialect.name == 'postgresql' else ''
+        if 'kind' not in columns:
+            statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}kind VARCHAR(20) NOT NULL DEFAULT 'analysis'")
+        if 'opportunity_name' not in columns:
+            statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}opportunity_name VARCHAR(255)")
+        if 'opportunity_ticker' not in columns:
+            statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}opportunity_ticker VARCHAR(50)")
+        if db.engine.dialect.name == 'postgresql':
+            for name in ('analysis_id', 'company_id'):
+                if name in columns and not columns[name]['nullable']:
+                    statements.append(f"ALTER TABLE purchase_recommendations ALTER COLUMN {name} DROP NOT NULL")
+        if statements:
+            with db.engine.begin() as conn:
+                for statement in statements:
+                    conn.execute(text(statement))
+            app.logger.info("purchase_recommendations opportunity columns ensured")
+    except Exception as e:
+        app.logger.warning(f"Could not ensure purchase opportunity columns: {e}")
+
+
 def _ensure_email_outbox_table(app):
     """Create the outbox table (and its NOTIFY trigger) on older databases.
 
@@ -293,6 +323,7 @@ def create_app(config_name=None):
         _ensure_benchmark_table(app)
         # Auto-migrate: add columns create_all() cannot add to an existing table
         _ensure_blog_columns(app)
+        _ensure_purchase_opportunity_columns(app)
         # Auto-migrate: outbox for emails no provider could deliver
         _ensure_email_outbox_table(app)
         # Auto-migrate: indexed token lookup (was a slow full-table hash scan)

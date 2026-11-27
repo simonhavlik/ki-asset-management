@@ -771,9 +771,14 @@ class PurchaseRecommendation(db.Model):
     """An analyst's time-limited purchase proposal, separate from Board votes."""
     __tablename__ = 'purchase_recommendations'
     id = db.Column(db.Integer, primary_key=True)
-    analysis_id = db.Column(db.Integer, db.ForeignKey('analyses.id'), nullable=False, index=True)
-    company_id = db.Column(db.Integer, db.ForeignKey('companies.id'), nullable=False, index=True)
+    # Both are empty for an opportunity on a company the club has not analysed yet.
+    analysis_id = db.Column(db.Integer, db.ForeignKey('analyses.id'), nullable=True, index=True)
+    company_id = db.Column(db.Integer, db.ForeignKey('companies.id'), nullable=True, index=True)
     author_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
+    # 'analysis' = an eligible analysis; 'opportunity' = any company, outside the eligibility rule.
+    kind = db.Column(db.String(20), nullable=False, default='analysis', server_default='analysis')
+    opportunity_name = db.Column(db.String(255))
+    opportunity_ticker = db.Column(db.String(50))
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     window_started_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     expires_at = db.Column(db.DateTime, nullable=False, index=True)
@@ -783,8 +788,23 @@ class PurchaseRecommendation(db.Model):
     board_yes = db.Column(db.Integer, nullable=False, default=0)
     board_no = db.Column(db.Integer, nullable=False, default=0)
     analysis = db.relationship('Analysis')
+    company = db.relationship('Company')
     author = db.relationship('User')
     __table_args__ = (db.UniqueConstraint('author_id', 'company_id', name='uq_purchase_recommendation_author_company'),)
+
+    @property
+    def is_opportunity(self):
+        return self.kind == 'opportunity'
+
+    @property
+    def company_name(self):
+        company = self.analysis.company if self.analysis else self.company
+        return company.name if company else (self.opportunity_name or '—')
+
+    @property
+    def ticker(self):
+        company = self.analysis.company if self.analysis else self.company
+        return (company.ticker_symbol if company else self.opportunity_ticker) or '—'
 
 
 class PurchaseRecommendationVote(db.Model):

@@ -2,9 +2,24 @@
   'use strict';
 
   const composer = document.getElementById('new-proposal');
+  // The forms sit below the list: open, scroll to and focus them explicitly.
+  function reveal(box, field) {
+    if (!box) return;
+    box.open = true;
+    box.scrollIntoView({behavior: 'smooth', block: 'start'});
+    const input = box.querySelector(field);
+    if (input) input.focus({preventScroll: true});
+  }
+  document.querySelectorAll('a[href="#new-opportunity"]').forEach(link => {
+    link.addEventListener('click', event => {
+      event.preventDefault();
+      reveal(document.getElementById('new-opportunity'), 'input[name="company_name"]');
+    });
+  });
   document.querySelectorAll('a[href="#new-proposal"]').forEach(link => {
-    link.addEventListener('click', () => {
-      if (composer) composer.open = true;
+    link.addEventListener('click', event => {
+      event.preventDefault();
+      reveal(composer, 'select[name="analysis_id"]');
       if (link.dataset.selectAnalysis) {
         document.getElementById('proposal-analysis').value = link.dataset.selectAnalysis;
       }
