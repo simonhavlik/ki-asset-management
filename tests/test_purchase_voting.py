@@ -668,3 +668,35 @@ def test_overview_pages_show_large_voting_button(voting_case):
     for user,path in [(voter,'/analyst/'),(voter,'/analyst/overview'),(admin,'/admin/')]:
         html=client_for(app,user).get(path,follow_redirects=True).get_data(as_text=True)
         assert 'class="voting-cta" href="/voting/"' in html,path
+
+
+def test_remove_attachment_by_author_uploader_or_admin_only(voting_case,fake_attachment_storage):
+    import io
+    app,author,voter,admin,a=voting_case
+    owner=client_for(app,author);p=create(owner,a['approved'])
+    for name in ('model.xlsx','teze.pdf'):
+        payload=b'%PDF-1.4\nx\n%%EOF' if name.endswith('.pdf') else None
+        if payload is None:
+            import zipfile
+            buf=io.BytesIO()
+            with zipfile.ZipFile(buf,'w') as z:z.writestr('[Content_Types].xml','<x/>');z.writestr('xl/workbook.xml','<x/>')
+            payload=buf.getvalue()
+        assert client_for(app,author).post(f'/voting/{p.id}/attachments',data={'file':(io.BytesIO(payload),name)}).status_code==303
+    model=Attachment.query.filter_by(recommendation_id=p.id,filename='model.xlsx').one()
+    pdf=Attachment.query.filter_by(recommendation_id=p.id,filename='teze.pdf').one()
+    # visible remove controls for the author, none for other members
+    assert f'/voting/attachments/{model.id}/delete' in client_for(app,author).get(f'/voting/{p.id}').get_data(as_text=True)
+    assert f'/voting/attachments/{model.id}/delete' in client_for(app,author).get('/voting/').get_data(as_text=True)
+    assert f'/voting/attachments/{model.id}/delete' not in client_for(app,voter).get(f'/voting/{p.id}').get_data(as_text=True)
+    assert client_for(app,voter).post(f'/voting/attachments/{model.id}/delete').status_code==403
+    r=client_for(app,author).post(f'/voting/attachments/{model.id}/delete')
+    assert r.status_code==303 and 'notice=attachment_removed' in r.location
+    db.session.expire_all()
+    assert db.session.get(Attachment,model.id) is None and db.session.get(Attachment,pdf.id) is not None
+    assert model.object_key not in fake_attachment_storage.objects and pdf.object_key in fake_attachment_storage.objects
+    assert Event.query.filter_by(recommendation_id=p.id,kind='attachment_removed').count()==1
+    assert 'model.xlsx' in client_for(app,author).get(f'/voting/{p.id}').get_data(as_text=True)  # stays in history
+    # from the list it returns to the list; an administrator may remove any file
+    r=client_for(app,admin).post(f'/voting/attachments/{pdf.id}/delete',data={'return_to':'list'})
+    assert r.status_code==303 and '/voting/?notice=attachment_removed' in r.location
+    assert Attachment.query.filter_by(recommendation_id=p.id).count()==0 and fake_attachment_storage.objects=={}

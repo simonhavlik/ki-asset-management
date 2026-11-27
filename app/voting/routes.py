@@ -79,7 +79,7 @@ def page_context(history=False):
                 can_propose=bool(proposable-active_owned),
                 csrf_form=WithdrawForm(), create_form=RecommendationForm(),
                 opportunity_form=OpportunityForm(), opportunity_names=opportunity_companies(),
-                notice=request.args.get('notice') if request.args.get('notice') in ('created','voted','removed','extended','renewed','withdrawn','deleted','settings_saved') else None)
+                notice=request.args.get('notice') if request.args.get('notice') in ('created','voted','removed','extended','renewed','withdrawn','deleted','attachment_removed','settings_saved') else None)
 
 
 @voting_bp.get('/')
@@ -373,6 +373,7 @@ def detail(proposal_id):
                            edit_form=EditRecommendationForm(rationale=p.rationale),
                            text_saved=request.args.get('notice')=='text_saved',
                            attachment_notice=request.args.get('notice')=='attachment_added',
+                           attachment_removed=request.args.get('notice')=='attachment_removed',
                            attachment_retry=request.args.get('notice')=='proposal_attachment_failed')
 
 
@@ -458,6 +459,30 @@ def store_attachment(proposal_id, file, metadata):
         current_app.logger.exception('Private recommendation attachment upload failed')
         return 'attachment_failed', 503
     return None, 303
+
+
+@voting_bp.post('/attachments/<int:attachment_id>/delete')
+def attachment_delete(attachment_id):
+    """Remove one file: its uploader, the proposal's author or an administrator."""
+    form = WithdrawForm()
+    if not form.validate_on_submit(): return outcome('invalid', 400)
+    row = db.get_or_404(Attachment, attachment_id)
+    p = locked_proposal(row.recommendation_id)
+    if row.uploaded_by != current_user.id and not can_edit_proposal(p): abort(403)
+    key, name = row.object_key, row.filename
+    db.session.delete(row)
+    event(p, 'attachment_removed', attachment_id=attachment_id, filename=name)
+    db.session.commit()
+    # The row is gone first, so a storage hiccup can never leave a visible dead link.
+    if storage.configured():
+        try:
+            storage.delete_uploaded(key)
+        except Exception:
+            current_app.logger.warning('Could not delete R2 object of a removed attachment')
+    if request.form.get('return_to') == 'list':
+        list_view = 'index' if active(p) else 'history'
+        return redirect(url_for('voting.' + list_view, notice='attachment_removed', _anchor=f'proposal-{p.id}'), code=303)
+    return redirect(url_for('voting.detail', proposal_id=p.id, notice='attachment_removed', _anchor='attachments'), code=303)
 
 
 @voting_bp.get('/attachments/<int:attachment_id>/download')
