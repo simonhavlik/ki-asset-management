@@ -1,9 +1,9 @@
 {% for row in rows %}{% set p=row.proposal %}
 {% set can_edit = p.author_id == current_user.id or can_administer %}
-<article class="ballot-row" id="proposal-{{ p.id }}" data-proposal="{{ p.id }}">
+<article class="ballot-row{% if row.opportunity %} is-opportunity{% endif %}" id="proposal-{{ p.id }}" data-proposal="{{ p.id }}">
   <div class="ballot-stock">
-    <div class="ballot-title"><a href="{{ url_for('voting.detail',proposal_id=p.id) }}">{{ p.analysis.company.name }}</a><small>{{ p.analysis.company.ticker_symbol or '—' }}</small>
-      {% if row.by_analyst %}<span class="ballot-origin analyst" data-i18n="voting.by_analyst">Analyst's own</span>{% else %}<span class="ballot-origin third" data-i18n="voting.by_third_party">Third party</span>{% endif %}
+    <div class="ballot-title"><a href="{{ url_for('voting.detail',proposal_id=p.id) }}">{{ p.company_name }}</a><small>{{ p.ticker }}</small>
+      {% if row.opportunity %}<span class="ballot-origin opportunity"><i class="bi bi-lightbulb-fill" aria-hidden="true"></i> <span data-i18n="voting.opportunity">Opportunity</span> · <span data-i18n="voting.{{ row.opportunity }}">{{ row.opportunity }}</span></span>{% elif row.by_analyst %}<span class="ballot-origin analyst" data-i18n="voting.by_analyst">Analyst's own</span>{% else %}<span class="ballot-origin third" data-i18n="voting.by_third_party">Third party</span>{% endif %}
       <span class="ballot-author">{{ p.author.full_name or p.author.email.split('@')[0] }}</span></div>
     {% if p.rationale %}<p class="ballot-rationale">{{ p.rationale }}</p>{% endif %}
     {% if row.attachments %}<ul class="ballot-files" aria-label="Attachments" data-i18n-aria-label="voting.attachments">{% for file in row.attachments %}<li><a href="{{ url_for('voting.attachment_download',attachment_id=file.id) }}" title="{{ file.filename }}"><i class="bi bi-paperclip" aria-hidden="true"></i>{{ file.filename }}</a></li>{% endfor %}</ul>{% endif %}
