@@ -48,3 +48,16 @@ def test_background_failure_falls_back_to_fast(monkeypatch):
         with llm_provider.background_work():
             assert llm_provider.complete([{"role": "user", "content": "x"}]) == "fallback"
     assert post.call_count == 2
+
+
+def test_fast_env_override_wins_over_database(monkeypatch):
+    from app import create_app
+    app = create_app()
+    monkeypatch.setenv("LLM_FAST_BASE_URL", "https://api.literouter.com/v1")
+    monkeypatch.setenv("LLM_FAST_API_KEY", "k")
+    monkeypatch.setenv("LLM_FAST_MODEL", "deepseek-v4.1-flash:free")
+    with app.app_context():
+        assert llm_provider.active_provider() == ("k", "https://api.literouter.com/v1", "deepseek-v4.1-flash:free")
+        with mock.patch.object(llm_provider.requests, "post", return_value=_Response("CSU")) as post:
+            llm_provider.complete([{"role": "user", "content": "x"}], max_tokens=10)
+        assert post.call_args.kwargs["json"]["chat_template_kwargs"]["thinking"] is False

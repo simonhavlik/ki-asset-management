@@ -1,7 +1,8 @@
 """Language-model providers: a fast one for people, a slow free one for scheduled jobs.
 
-Fast (default): the active provider in the database (admin settings), used for anything
-a person waits on: blog tools, admin actions, registration.
+Fast (default): used for anything a person waits on (blog tools, admin actions,
+registration). LLM_FAST_API_KEY / LLM_FAST_BASE_URL / LLM_FAST_MODEL when all three are
+set, otherwise the active provider in the database (admin settings).
 
 Background: optional, configured only through environment variables, used for work no one
 waits on (code running inside ``background_work()``, which every scheduled job enters):
@@ -103,8 +104,23 @@ def _complete_background(provider, messages, max_tokens, temperature):
         return None
 
 
+def _env_fast_provider():
+    """LLM_FAST_* environment override for the fast provider, or None."""
+    key, base, model = (os.environ.get(name, "").strip() for name in (
+        "LLM_FAST_API_KEY", "LLM_FAST_BASE_URL", "LLM_FAST_MODEL"))
+    if key and model and _valid_base(base):
+        return key, base.rstrip("/"), model
+    return None
+
+
 def active_provider():
-    """Resolve all three settings together, once per Flask app context."""
+    """Resolve all three settings together, once per Flask app context.
+
+    LLM_FAST_API_KEY / LLM_FAST_BASE_URL / LLM_FAST_MODEL, when all set, win over the
+    admin settings; clear them to hand control back to the database.
+    """
+    if "active_llm_provider" not in g and _env_fast_provider() is not None:
+        g.active_llm_provider = _env_fast_provider()
     if "active_llm_provider" not in g:
         try:
             with db.engine.connect() as conn:
