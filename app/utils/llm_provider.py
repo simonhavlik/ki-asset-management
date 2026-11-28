@@ -155,6 +155,10 @@ def complete(messages, max_tokens=500, temperature=0.5, timeout=60):
     elif urlsplit(base).hostname == "api.deepseek.com":
         # DeepSeek thinks at "high" by default, which eats small max_tokens budgets.
         payload["reasoning_effort"] = "none"
+    elif urlsplit(base).hostname == "api.literouter.com":
+        # LiteRouter's free DeepSeek also thinks by default and ignores reasoning_effort;
+        # only the chat-template switch turns it off.
+        payload["chat_template_kwargs"] = {"thinking": False, "enable_thinking": False}
     try:
         response = requests.post(
             f"{base}/chat/completions", headers=headers, json=payload,
