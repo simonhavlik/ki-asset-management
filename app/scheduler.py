@@ -228,7 +228,10 @@ def _tracked(job_id, job_func):
         JOB_RUNS[job_id] = record
         _persist_run(record)
         try:
-            result = job_func(*args, **kwargs)
+            # No one waits on a scheduled job, so its LLM calls use the slow, free provider.
+            from .utils.llm_provider import background_work
+            with background_work():
+                result = job_func(*args, **kwargs)
         except Exception as exc:  # noqa: BLE001 - record, then let APScheduler log it
             record.update(status='error', error=f'{type(exc).__name__}: {exc}')
             raise
