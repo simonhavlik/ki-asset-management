@@ -53,6 +53,36 @@
     if (!window.confirm(text)) event.preventDefault();
   });
 
+  // Comments post in place, so the page keeps its scroll position and other drafts.
+  document.addEventListener('submit', async event => {
+    const form = event.target.closest('form[data-comment-form]');
+    if (!form || event.defaultPrevented) return;
+    event.preventDefault();
+    const thread = form.closest('[data-comments]');
+    const adding = form.classList.contains('comment-add');
+    if (thread.dataset.busy) return;
+    thread.dataset.busy = '1';
+    try {
+      const response = await fetch(form.action, {method: 'POST', body: new FormData(form),
+        credentials: 'same-origin', headers: {'X-Requested-With': 'fetch'}});
+      // A followed redirect means the session ended; keep the draft.
+      if (!response.ok || response.redirected) throw new Error('HTTP ' + response.status);
+      const box = document.createElement('div');
+      box.innerHTML = await response.text();
+      const fresh = box.querySelector('[data-comments]');
+      const older = fresh.querySelector('.comment-older');
+      if (older) older.open = Boolean(thread.querySelector('.comment-older[open]'));
+      // A half-written comment survives deleting another one.
+      if (!adding) fresh.querySelector('.comment-add [name="body"]').value = thread.querySelector('.comment-add [name="body"]').value;
+      thread.replaceWith(fresh);
+      if (window.LANG) window.LANG.apply();
+      if (adding) fresh.querySelector('.comment-add [name="body"]').focus({preventScroll: true});
+    } catch (error) {
+      delete thread.dataset.busy;
+      thread.querySelector('.comment-error').hidden = false;
+    }
+  });
+
   const list = document.querySelector('[data-ballot-list]');
   if (!list) return;
 
@@ -77,8 +107,10 @@
   });
 
   function isInteracting() {
+    // An unsent comment or an open thread must not be wiped by the refresh.
     return document.hidden || list.contains(document.activeElement)
-      || list.querySelector('[data-edit-toggle][aria-expanded="true"], details[open]');
+      || list.querySelector('[data-edit-toggle][aria-expanded="true"], details[open]')
+      || Array.from(list.querySelectorAll('.comment-add [name="body"]')).some(input => input.value);
   }
 
   let busy = false;

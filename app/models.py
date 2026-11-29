@@ -833,6 +833,17 @@ class PurchaseRecommendationEvent(db.Model):
     actor = db.relationship('User')
 
 
+class PurchaseRecommendationComment(db.Model):
+    """Short member discussion under one recommendation."""
+    __tablename__ = 'purchase_recommendation_comments'
+    id = db.Column(db.Integer, primary_key=True)
+    recommendation_id = db.Column(db.Integer, db.ForeignKey('purchase_recommendations.id'), nullable=False, index=True)
+    author_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    body = db.Column(db.String(1000), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    author = db.relationship('User')
+
+
 class PurchaseRecommendationAttachment(db.Model):
     """Metadata only. The binary object lives in private Cloudflare R2."""
     __tablename__ = 'purchase_recommendation_attachments'

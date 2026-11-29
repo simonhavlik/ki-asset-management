@@ -41,6 +41,17 @@ it), without pricing calls or analytics jobs. Polls avoid replacing a focused
 form and use `no-store`. A failed poll displays a message instead of hiding the
 last successful counts. All mutating forms work without JavaScript.
 
+## Comments
+
+Every active member can comment on any recommendation, including ones in
+History. The list shows the two newest comments with a one-line input (Enter
+sends); earlier ones expand in place, and the detail page shows all of them.
+Authors can delete their own comment, administrators any. Comments are single
+paragraphs up to 1,000 characters, stored in `purchase_recommendation_comments`
+(created by the existing schema setup) and removed with their recommendation.
+Posting works without JavaScript; with it, only that thread is replaced, and the
+automatic refresh pauses while a comment is unsent.
+
 ## Private attachments
 
 Authors and admins can attach files from the recommendation detail, including
