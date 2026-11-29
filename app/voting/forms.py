@@ -24,6 +24,10 @@ class EditRecommendationForm(FlaskForm):
     rationale = TextAreaField(validators=[Optional(), Length(max=2000)])
 
 
+class CommentForm(FlaskForm):
+    body = StringField(validators=[InputRequired(), Length(max=1000)])
+
+
 class ExtendForm(FlaskForm):
     days = IntegerField(validators=[InputRequired(), NumberRange(min=7, max=30)])
 

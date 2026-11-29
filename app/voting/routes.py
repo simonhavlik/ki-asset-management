@@ -6,11 +6,12 @@ from sqlalchemy.orm import joinedload
 from ..extensions import db
 from ..models import (Analysis, SystemSettings, PurchaseRecommendation as Proposal,
                       PurchaseRecommendationVote as Ballot, PurchaseRecommendationEvent as Event,
-                      PurchaseRecommendationAttachment as Attachment)
-from .forms import (AttachmentForm, BallotForm, EditRecommendationForm, EligibilityForm,
+                      PurchaseRecommendationAttachment as Attachment,
+                      PurchaseRecommendationComment as Comment)
+from .forms import (AttachmentForm, BallotForm, CommentForm, EditRecommendationForm, EligibilityForm,
                     ExtendForm, OpportunityForm, RecommendationForm, WithdrawForm)
 from . import storage
-from .service import (active, analyst_authors, analyst_vote_counts, board_counts, days_left,
+from .service import (active, analyst_authors, analyst_vote_counts, board_counts, comments_for, days_left,
                       eligibility_mode, eligible_analyses, local_time, opportunity_companies,
                       opportunity_reason, opportunity_target, proposal_rows)
 
@@ -21,7 +22,7 @@ voting_bp = Blueprint('voting', __name__)
 def voting_entry_point():
     def active_proposal_count():
         return Proposal.query.filter(Proposal.withdrawn_at.is_(None), Proposal.expires_at > datetime.utcnow()).count()
-    return dict(active_proposal_count=active_proposal_count)
+    return dict(active_proposal_count=active_proposal_count, local_time=local_time)
 
 
 @voting_bp.before_request
@@ -284,6 +285,48 @@ def vote(proposal_id):
     return outcome('removed' if value is None else 'voted')
 
 
+def comment_response(proposal, limit):
+    """The refreshed thread for scripted requests, a redirect back to it otherwise."""
+    if request.headers.get('X-Requested-With') == 'fetch':
+        return render_template('voting/_comments.html', p=proposal, limit=limit,
+                               comments=comments_for([proposal.id]).get(proposal.id, []),
+                               csrf_form=WithdrawForm(), can_administer=can_administer())
+    anchor = f'comments-{proposal.id}'
+    if request.form.get('return_to') == 'list':
+        list_view = 'index' if active(proposal) else 'history'
+        page = max(1, request.form.get('page', 1, type=int))
+        return redirect(url_for('voting.' + list_view, page=page, _anchor=anchor), code=303)
+    return redirect(url_for('voting.detail', proposal_id=proposal.id, _anchor=anchor), code=303)
+
+
+def comment_limit():
+    # The list shows the newest few; the detail page shows everything (0).
+    return 2 if request.form.get('return_to') == 'list' else 0
+
+
+@voting_bp.post('/<int:proposal_id>/comments')
+def comment(proposal_id):
+    form = CommentForm()
+    body = ' '.join((form.body.data or '').split())
+    if not form.validate_on_submit() or not body:
+        return outcome('invalid_comment', 400)
+    p = db.get_or_404(Proposal, proposal_id)
+    db.session.add(Comment(recommendation_id=p.id, author_id=current_user.id, body=body))
+    db.session.commit()
+    return comment_response(p, comment_limit())
+
+
+@voting_bp.post('/comments/<int:comment_id>/delete')
+def comment_delete(comment_id):
+    if not WithdrawForm().validate_on_submit(): return outcome('invalid', 400)
+    row = db.get_or_404(Comment, comment_id)
+    if row.author_id != current_user.id and not can_administer(): abort(403)
+    p = db.get_or_404(Proposal, row.recommendation_id)
+    db.session.delete(row)
+    db.session.commit()
+    return comment_response(p, comment_limit())
+
+
 @voting_bp.post('/<int:proposal_id>/extend')
 def extend(proposal_id):
     form = ExtendForm()
@@ -327,6 +370,7 @@ def delete(proposal_id):
     company = p.company_name
     Attachment.query.filter_by(recommendation_id=p.id).delete(synchronize_session=False)
     Ballot.query.filter_by(recommendation_id=p.id).delete(synchronize_session=False)
+    Comment.query.filter_by(recommendation_id=p.id).delete(synchronize_session=False)
     Event.query.filter_by(recommendation_id=p.id).delete(synchronize_session=False)
     db.session.add(ActivityLog(user_id=current_user.id, action='purchase_recommendation_deleted',
                                details=f'#{p.id} {company} (author {p.author_id})'))
@@ -364,7 +408,8 @@ def detail(proposal_id):
     votes = Ballot.query.filter_by(recommendation_id=p.id).all()
     events = Event.query.options(joinedload(Event.actor)).filter_by(recommendation_id=p.id).order_by(Event.created_at,Event.id).all()
     return render_template('voting/detail.html',p=p,yes=sum(v.vote for v in votes),no=sum(not v.vote for v in votes),
-                           events=events,is_active=active(p),local_time=local_time,days_left=days_left(p),
+                           events=events,is_active=active(p),days_left=days_left(p),
+                           comments=comments_for([p.id]).get(p.id, []),csrf_form=WithdrawForm(),
                            by_analyst=(p.analysis_id,p.author_id) in analyst_authors([p]),
                            opportunity=opportunity_reason(p,(p.analysis_id,p.author_id) in analyst_authors([p])) if p.is_opportunity else None,
                            attachments=Attachment.query.filter_by(recommendation_id=p.id).order_by(Attachment.created_at).all(),

@@ -1,0 +1,15 @@
+{#- One compact thread. Needs p, comments, limit (0 = show all), csrf_form, can_administer. -#}
+{% set where = 'list' if limit else 'detail' %}
+{% set older = comments[:-limit] if limit and comments|length > limit else [] %}
+{% set recent = comments[-limit:] if limit else comments %}
+{% macro line(c) %}<li><strong>{{ c.author.full_name or c.author.email.split('@')[0] }}</strong><span class="comment-body">{{ c.body }}</span><time datetime="{{ c.created_at.isoformat() }}Z" title="{{ local_time(c.created_at) }}">{{ local_time(c.created_at)[:6] }} {{ local_time(c.created_at)[11:] }}</time>{% if c.author_id == current_user.id or can_administer %}<form method="post" action="{{ url_for('voting.comment_delete', comment_id=c.id) }}" data-comment-form data-confirm="voting.comment_delete_confirm" data-confirm-text="Delete this comment?">{{ csrf_form.csrf_token }}<input type="hidden" name="return_to" value="{{ where }}"><input type="hidden" name="page" value="{{ page|default(1) }}"><button type="submit" title="Delete comment" aria-label="Delete comment" data-i18n-title="voting.comment_delete" data-i18n-aria-label="voting.comment_delete"><i class="bi bi-x-lg" aria-hidden="true"></i></button></form>{% endif %}</li>{% endmacro %}
+<div class="ballot-comments" id="comments-{{ p.id }}" data-comments="{{ p.id }}">
+  {% if older %}<details class="comment-older"><summary><span data-i18n="voting.comments_older">Earlier comments</span> ({{ older|length }})</summary><ul>{% for c in older %}{{ line(c) }}{% endfor %}</ul></details>{% endif %}
+  {% if recent %}<ul>{% for c in recent %}{{ line(c) }}{% endfor %}</ul>{% endif %}
+  <form class="comment-add" method="post" action="{{ url_for('voting.comment', proposal_id=p.id) }}" data-comment-form>
+    {{ csrf_form.csrf_token }}<input type="hidden" name="return_to" value="{{ where }}"><input type="hidden" name="page" value="{{ page|default(1) }}">
+    <input type="text" name="body" maxlength="1000" required autocomplete="off" enterkeyhint="send" placeholder="Add a comment…" aria-label="Add a comment" data-i18n-placeholder="voting.comment_add" data-i18n-aria-label="voting.comment_add">
+    <button type="submit" title="Send" aria-label="Send" data-i18n-title="voting.comment_send" data-i18n-aria-label="voting.comment_send"><i class="bi bi-send" aria-hidden="true"></i></button>
+  </form>
+  <span class="comment-error" role="alert" data-i18n="voting.comment_failed" hidden>The comment could not be saved. Try again.</span>
+</div>

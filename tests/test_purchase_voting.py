@@ -700,3 +700,30 @@ def test_remove_attachment_by_author_uploader_or_admin_only(voting_case,fake_att
     r=client_for(app,admin).post(f'/voting/attachments/{pdf.id}/delete',data={'return_to':'list'})
     assert r.status_code==303 and '/voting/?notice=attachment_removed' in r.location
     assert Attachment.query.filter_by(recommendation_id=p.id).count()==0 and fake_attachment_storage.objects=={}
+
+
+def test_comments_post_show_and_delete(voting_case):
+    from app.models import PurchaseRecommendationComment as Comment
+    app,author,voter,admin,a=voting_case
+    p=create(client_for(app,author),a['approved'])
+    url=f'/voting/{p.id}/comments'
+    assert client_for(app).post(url,data={'body':'anonymous'}).status_code in (302,401)
+    member=client_for(app,voter)
+    assert member.post(url,data={'body':'   '}).status_code==400
+    assert member.post(url,data={'body':'x'*1001}).status_code==400
+    response=member.post(url,data={'body':'first <script>no</script>','return_to':'list'})
+    assert response.status_code==303 and response.location.endswith(f'#comments-{p.id}')
+    for text in ('second','third'):
+        thread=member.post(url,data={'body':text,'return_to':'list'},headers={'X-Requested-With':'fetch'})
+        assert thread.status_code==200 and text in thread.get_data(as_text=True)
+    page=client_for(app,voter).get('/voting/').get_data(as_text=True)
+    assert 'Earlier comments</span> (1)' in page and '<script>no' not in page
+    assert 'third' in client_for(app,voter).get(f'/voting/{p.id}').get_data(as_text=True)
+    first,second,third=Comment.query.filter_by(recommendation_id=p.id).order_by(Comment.id).all()
+    assert client_for(app,author).post(f'/voting/comments/{first.id}/delete').status_code==403
+    assert client_for(app,voter).post(f'/voting/comments/{first.id}/delete').status_code==303
+    assert client_for(app,admin).post(f'/voting/comments/{second.id}/delete').status_code==303
+    assert [c.body for c in Comment.query.filter_by(recommendation_id=p.id)]==['third']
+    pid=p.id
+    assert client_for(app,author).post(f'/voting/{pid}/delete').status_code==303
+    assert Comment.query.filter_by(recommendation_id=pid).count()==0

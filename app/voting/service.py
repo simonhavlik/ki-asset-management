@@ -8,6 +8,7 @@ from ..extensions import db
 from ..models import (Analysis, Company, CompanyTickerMapping, Vote, SystemSettings,
                       PurchaseRecommendation as Proposal, PurchaseRecommendationVote as Ballot,
                       PurchaseRecommendationAttachment as Attachment,
+                      PurchaseRecommendationComment as Comment,
                       analysis_analysts)
 
 MODES = ('board', 'approved', 'any')
@@ -123,15 +124,27 @@ def proposal_rows(user_id, history=False, page=1, now=None):
     for a in Attachment.query.filter(Attachment.recommendation_id.in_(ids)).order_by(Attachment.created_at).all() if ids else []:
         files.setdefault(a.recommendation_id, []).append(a)
     own = analyst_authors([p for p, *_ in rows])
+    comments = comments_for(ids)
     result = []
     for p, yes, no, mine_vote, file_count in rows:
         by_analyst = (p.analysis_id, p.author_id) in own
         result.append(dict(proposal=p, yes=yes, no=no, mine=mine_vote, expires_local=local_time(p.expires_at),
                            created_local=local_time(p.created_at), attachment_count=file_count,
                            attachments=files.get(p.id, []), days_left=days_left(p, now),
+                           comments=comments.get(p.id, []),
                            by_analyst=by_analyst,
                            opportunity=opportunity_reason(p, by_analyst) if p.is_opportunity else None))
     return result, total
+
+
+def comments_for(ids):
+    """{recommendation_id: [comments, oldest first]} in one query."""
+    result = {}
+    if ids:
+        for c in Comment.query.options(joinedload(Comment.author)).filter(
+                Comment.recommendation_id.in_(ids)).order_by(Comment.created_at, Comment.id).all():
+            result.setdefault(c.recommendation_id, []).append(c)
+    return result
 
 
 def days_left(proposal, now=None):

@@ -7,6 +7,7 @@
       <span class="ballot-author">{{ p.author.full_name or p.author.email.split('@')[0] }}</span></div>
     {% if p.rationale %}<p class="ballot-rationale">{{ p.rationale }}</p>{% endif %}
     {% if row.attachments %}<ul class="ballot-files" aria-label="Attachments" data-i18n-aria-label="voting.attachments">{% for file in row.attachments %}<li><a href="{{ url_for('voting.attachment_download',attachment_id=file.id) }}" title="{{ file.filename }}"><i class="bi bi-paperclip" aria-hidden="true"></i>{{ file.filename }}</a>{% if can_edit or file.uploaded_by==current_user.id %}<form class="attachment-remove" method="post" action="{{ url_for('voting.attachment_delete',attachment_id=file.id) }}" data-confirm="voting.attachment_remove_confirm" data-confirm-text="Remove this attachment? This cannot be undone.">{{ csrf_form.csrf_token }}<input type="hidden" name="return_to" value="list"><button type="submit" aria-label="Remove attachment" title="Remove attachment" data-i18n-title="voting.attachment_remove" data-i18n-aria-label="voting.attachment_remove"><i class="bi bi-x-lg" aria-hidden="true"></i></button></form>{% endif %}</li>{% endfor %}</ul>{% endif %}
+    {% with comments=row.comments, limit=2 %}{% include 'voting/_comments.html' %}{% endwith %}
   </div>
   <div class="ballot-score"><div><strong class="yes">{{ row.yes }}</strong><span data-i18n="voting.for">For</span></div><div><strong class="no">{{ row.no }}</strong><span data-i18n="voting.against">Against</span></div></div>
   <dl class="ballot-window">
