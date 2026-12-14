@@ -134,3 +134,4 @@ dl.ballot-window .ballot-left dd strong{font-size:13px;color:#1f6b40}
 .voting-screen-table thead th:first-child{background:#f3f7f4;z-index:3}
 .voting-screen-table tbody tr:hover td:first-child{background:#eef7f1}
 .voting-screen-table td:nth-child(2){max-width:170px;overflow:hidden;text-overflow:ellipsis}
+.ballot-share-note{padding:4px 12px 6px;font-size:10.5px;color:#267a48;max-width:190px}

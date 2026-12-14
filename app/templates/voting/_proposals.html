@@ -29,10 +29,11 @@
     <summary><i class="bi bi-share" aria-hidden="true"></i> <span data-i18n="voting.share">Share</span></summary>
     <div class="ballot-share-menu">
       <a href="https://wa.me/?text={{ (share_text ~ share_url)|urlencode }}" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> WhatsApp</a>
-      <a href="fb-messenger://share/?link={{ share_url|urlencode }}"><i class="bi bi-messenger" aria-hidden="true"></i> Messenger</a>
+      <a href="https://www.messenger.com/" target="_blank" rel="noopener" data-messenger="{{ share_text ~ share_url }}" data-messenger-app="fb-messenger://share/?link={{ share_url|urlencode }}"><i class="bi bi-messenger" aria-hidden="true"></i> Messenger</a>
       <a href="https://t.me/share/url?url={{ share_url|urlencode }}&text={{ share_text|urlencode }}" target="_blank" rel="noopener"><i class="bi bi-telegram" aria-hidden="true"></i> Telegram</a>
       <a href="mailto:?subject={{ ('KI AM: ' ~ p.company_name)|urlencode }}&body={{ (share_text ~ share_url)|urlencode }}"><i class="bi bi-envelope" aria-hidden="true"></i> E-mail</a>
       <button type="button" data-copy-link="{{ share_url }}"><i class="bi bi-link-45deg" aria-hidden="true"></i> <span data-i18n="voting.copy_link">Copy link</span></button>
+      <small class="ballot-share-note" data-share-note hidden></small>
     </div>
   </details>
   {% if can_edit and not history %}{% set wait = hot_ready_at(p) %}

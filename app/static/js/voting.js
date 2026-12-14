@@ -96,6 +96,21 @@
       document.querySelectorAll('[data-share][open]').forEach(other => { if (other !== box) other.open = false; });
       return;
     }
+    // Messenger has no share URL without a Facebook app id: on a phone hand the link to
+    // the app, on a computer copy the message and open messenger.com to paste it.
+    const messenger = event.target.closest('[data-messenger]');
+    if (messenger) {
+      const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+      if (coarse) { event.preventDefault(); window.location.href = messenger.dataset.messengerApp; return; }
+      try { await navigator.clipboard.writeText(messenger.dataset.messenger); } catch (error) { /* still open it */ }
+      const lang = window.LANG;
+      const note = messenger.closest('.ballot-share-menu').querySelector('[data-share-note]');
+      if (note) {
+        note.textContent = (lang && lang.texts[lang.current]['voting.messenger_pasted']) || 'Copied. Paste it into the chat.';
+        note.hidden = false;
+      }
+      return;  // the link itself opens messenger.com in a new tab
+    }
     const copy = event.target.closest('[data-copy-link]');
     if (copy) {
       try {
