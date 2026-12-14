@@ -18,7 +18,7 @@
                 <i class="bi bi-box-arrow-in-right"></i> Sign In
             </h1>
 
-            <form method="POST" action="{{ url_for('auth.login') }}">
+            <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}">
                 {{ form.csrf_token }}
 
                 <div class="auth-field">

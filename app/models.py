@@ -24,6 +24,8 @@ class User(UserMixin, db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     last_login = db.Column(db.DateTime, nullable=True)
     email_verified = db.Column(db.Boolean, default=False)
+    # Hot-stock purchase alerts. Admins toggle it per member; members can unsubscribe from the email.
+    hot_stock_emails = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
 
     # Relationships
     analyses = db.relationship('Analysis', secondary=analysis_analysts,
@@ -787,6 +789,8 @@ class PurchaseRecommendation(db.Model):
     eligibility_mode = db.Column(db.String(20), nullable=False)
     board_yes = db.Column(db.Integer, nullable=False, default=0)
     board_no = db.Column(db.Integer, nullable=False, default=0)
+    # Last "hot stock" email to all members; the next one is allowed an hour later.
+    hot_sent_at = db.Column(db.DateTime)
     analysis = db.relationship('Analysis')
     company = db.relationship('Company')
     author = db.relationship('User')
@@ -858,3 +862,58 @@ class PurchaseRecommendationAttachment(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     uploader = db.relationship('User')
     __table_args__ = (db.UniqueConstraint('recommendation_id', 'sha256', name='uq_recommendation_attachment_digest'),)
+
+
+class ClubPortfolioSnapshot(db.Model):
+    """The club's actual holdings and cash on one date, imported from the standard portfolio workbook.
+
+    Every upload adds (or replaces) the snapshot for its as-of date, so past states stay readable.
+    """
+    __tablename__ = 'club_portfolio_snapshots'
+    id = db.Column(db.Integer, primary_key=True)
+    as_of = db.Column(db.Date, nullable=False, unique=True, index=True)
+    cash_czk = db.Column(db.Numeric(18, 2), nullable=False, default=0)
+    fx = db.Column(db.JSON, nullable=False, default=dict)  # {"USD": 22.298, "EUR": 24.45}
+    source_filename = db.Column(db.String(255))
+    uploaded_by = db.Column(db.Integer, db.ForeignKey('users.id'))
+    uploaded_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    positions = db.relationship('ClubPortfolioPosition', backref='snapshot', cascade='all, delete-orphan',
+                                order_by='ClubPortfolioPosition.ticker')
+
+    @property
+    def invested_czk(self):
+        return sum(float(p.cost_czk or 0) for p in self.positions)
+
+    @property
+    def market_value_czk(self):
+        return sum(float(p.market_value_czk or 0) for p in self.positions)
+
+    @property
+    def nav_czk(self):
+        return self.market_value_czk + float(self.cash_czk or 0)
+
+
+class ClubPortfolioPosition(db.Model):
+    __tablename__ = 'club_portfolio_positions'
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey('club_portfolio_snapshots.id', ondelete='CASCADE'),
+                            nullable=False, index=True)
+    ticker = db.Column(db.String(30), nullable=False)
+    name = db.Column(db.String(255))
+    sector = db.Column(db.String(100))
+    country = db.Column(db.String(10))
+    currency = db.Column(db.String(3), nullable=False)
+    shares = db.Column(db.Numeric(18, 6), nullable=False)
+    avg_price = db.Column(db.Numeric(18, 6))      # average purchase price, local currency
+    market_price = db.Column(db.Numeric(18, 6))   # local currency
+    fx_rate = db.Column(db.Numeric(18, 6))        # local -> CZK
+    cost_czk = db.Column(db.Numeric(18, 2))
+    market_value_czk = db.Column(db.Numeric(18, 2))
+    company_id = db.Column(db.Integer, db.ForeignKey('companies.id'), nullable=True)
+    __table_args__ = (db.UniqueConstraint('snapshot_id', 'ticker', name='uq_club_position_ticker'),)
+
+    @property
+    def return_pct(self):
+        if not self.avg_price or self.market_price is None:
+            return None
+        return (float(self.market_price) / float(self.avg_price) - 1) * 100

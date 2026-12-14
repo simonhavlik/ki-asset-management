@@ -90,7 +90,7 @@ def test_visibility_eligibility_and_no_price_calls(voting_case,monkeypatch):
     assert a['opponent'].id not in owned
     assert '/voting/' in client.get('/analyst/').get_data(as_text=True)
     author.is_active=False;db.session.commit()
-    assert client.get('/voting/').status_code in (401,403)
+    assert client.get('/voting/').status_code in (302,401,403)
     author.is_active=True;db.session.commit()
 
 
@@ -461,7 +461,7 @@ def test_admin_can_propose_eligible_foreign_analysis_in_own_name(voting_case):
     app, author, voter, admin, analyses = voting_case
     target = analyses['other_author']
     admin_client = client_for(app, admin)
-    assert f'data-select-analysis="{target.id}"' in admin_client.get('/voting/approved').text
+    assert f'data-fill-stock="{target.company.name}"' in admin_client.get('/voting/approved').text
     proposal = create(admin_client, target)
     assert proposal.author_id == admin.id
     assert admin_client.post('/voting/propose', data={
@@ -727,3 +727,112 @@ def test_comments_post_show_and_delete(voting_case):
     pid=p.id
     assert client_for(app,author).post(f'/voting/{pid}/delete').status_code==303
     assert Comment.query.filter_by(recommendation_id=pid).count()==0
+
+
+def test_signed_out_voting_link_goes_to_login_and_back(voting_case):
+    app, *_ = voting_case
+    response = client_for(app).get('/voting/7?x=1')
+    assert response.status_code == 302
+    assert '/auth/login' in response.headers['Location'] or '/login' in response.headers['Location']
+    from urllib.parse import urlparse, parse_qs
+    assert parse_qs(urlparse(response.headers['Location']).query)['next'] == ['/voting/7?x=1']
+    # API and scripted calls keep their 401.
+    assert client_for(app).get('/voting/live', headers={'X-Requested-With': 'fetch'}).status_code == 401
+
+
+def test_single_composer_routes_ticker_or_name(voting_case, monkeypatch):
+    import app.email_service as mail
+    monkeypatch.setattr(mail, 'send_hot_stock_emails', lambda *a, **k: pytest.fail('not hot'))
+    monkeypatch.setattr('yahooquery.Ticker', lambda *a, **k: pytest.fail('Voting must not call Yahoo'))
+    app, author, voter, admin, a = voting_case
+    client = client_for(app, author)
+    page = client.get('/voting/').text
+    assert page.count('href="#new-proposal"') == 1 and 'new-opportunity' not in page
+    assert 'data-screener' in page and a['approved'].company.name in page
+    # Own eligible analysis by ticker -> regular proposal
+    r = client.post('/voting/suggest', data=dict(stock='APPROVED', days=14))
+    assert r.status_code == 303
+    p = Proposal.query.filter_by(analysis_id=a['approved'].id, author_id=author.id).one()
+    assert p.kind == 'analysis'
+    # Someone else's analysis by name -> opportunity linked to the company
+    client.post('/voting/suggest', data=dict(stock=a['other_author'].company.name, days=14))
+    o = Proposal.query.filter_by(company_id=a['other_author'].company_id, author_id=author.id).one()
+    assert o.kind == 'opportunity'
+    # Unknown ticker -> opportunity with that ticker, no network
+    client.post('/voting/suggest', data=dict(stock='zzqx', days=14))
+    n = Proposal.query.filter_by(opportunity_ticker='ZZQX', author_id=author.id).one()
+    assert n.opportunity_name == 'ZZQX'
+    for row in (p, o, n):
+        Event.query.filter_by(recommendation_id=row.id).delete()
+        db.session.delete(row)
+    db.session.commit()
+
+
+def test_hot_stock_email_once_an_hour_and_unsubscribe(voting_case, monkeypatch):
+    import app.email_service as mail
+    sent = []
+    monkeypatch.setattr(mail, 'send_hot_stock_emails', lambda p, sender, users: sent.append([u.id for u in users]) or len(users))
+    app, author, voter, admin, a = voting_case
+    for user in (author, voter, admin):
+        user.set_password('x' * 12)
+    admin.hot_stock_emails = False
+    db.session.commit()
+    client = client_for(app, author)
+    r = client.post('/voting/suggest', data=dict(stock='APPROVED', days=14, hot='y'))
+    assert 'notice=created_hot' in r.headers['Location']
+    assert len(sent) == 1 and voter.id in sent[0] and admin.id not in sent[0] and author.id not in sent[0]
+    p = Proposal.query.filter_by(analysis_id=a['approved'].id).one()
+    assert p.hot_sent_at is not None
+    assert '🔥 HOT' in client.get('/voting/').text
+    # Within the hour: refused, nothing sent
+    assert client.post(f'/voting/{p.id}/hot').status_code == 429
+    assert len(sent) == 1
+    # Only the author or an admin may send
+    assert client_for(app, voter).post(f'/voting/{p.id}/hot').status_code == 403
+    p.hot_sent_at = datetime.utcnow() - timedelta(minutes=61); db.session.commit()
+    assert client.post(f'/voting/{p.id}/hot').status_code == 303
+    assert len(sent) == 2
+    assert Event.query.filter_by(recommendation_id=p.id, kind='hot_sent').count() == 2
+    # Unsubscribe: GET only asks, POST switches off, without signing in
+    with app.test_request_context():
+        token = mail.unsubscribe_token(voter)
+    anon = client_for(app)
+    assert anon.get(f'/voting/unsubscribe/{token}').status_code == 200
+    assert db.session.get(User, voter.id).hot_stock_emails is True
+    assert anon.post(f'/voting/unsubscribe/{token}').status_code == 200
+    db.session.expire_all()
+    assert db.session.get(User, voter.id).hot_stock_emails is False
+    assert anon.get('/voting/unsubscribe/forged').status_code == 404
+    # Admin toggle
+    admin_client = client_for(app, admin)
+    assert admin_client.post(f'/admin/users/{voter.id}/hot-emails').status_code == 302
+    db.session.expire_all()
+    assert db.session.get(User, voter.id).hot_stock_emails is True
+
+
+def test_hot_email_has_unsubscribe_link(voting_case, monkeypatch):
+    import app.email_service as mail
+    outbox = []
+    monkeypatch.setattr(mail, 'send_email', lambda *args: outbox.append(args))
+
+    class Instant:
+        def __init__(self, target, **kw): self.target = target
+        def start(self): self.target()
+    monkeypatch.setattr(mail.threading, 'Thread', Instant)
+    app, author, voter, admin, a = voting_case
+    client = client_for(app, author)
+    create(client, a['approved'])
+    p = Proposal.query.filter_by(analysis_id=a['approved'].id).one()
+    with app.test_request_context():
+        assert mail.send_hot_stock_emails(p, author, [voter]) == 1
+    to, subject, text, html = outbox[0]
+    assert to == voter.email and 'HOT' in subject and '/voting/unsubscribe/' in text and '/voting/unsubscribe/' in html
+
+
+def test_detail_reuses_compact_row_with_share(voting_case):
+    app, author, voter, admin, a = voting_case
+    client = client_for(app, author)
+    p = create(client, a['approved'])
+    page = client.get(f'/voting/{p.id}').text
+    assert 'class="ballot-row' in page and 'data-share' in page and 'wa.me' in page
+    assert 'Details and history' not in page

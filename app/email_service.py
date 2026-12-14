@@ -434,13 +434,15 @@ _MAIL_FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, 
 _MAIL_MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace"
 
 
-def _terminal_email(kicker, title, intro, url, cta, note):
+def _terminal_email(kicker, title, intro, url, cta, note, unsubscribe_url=None):
     """Compact terminal-styled transactional email (dark ink + green accent).
 
     Table layout and inline styles only, so it renders in Gmail / Apple Mail /
     Outlook. Callers always pass a plain-text body too, so nothing depends on
     the HTML surviving.
     """
+    unsub = (f' <a href="{unsubscribe_url}" style="color:#9aa5b1;">Odhlásit / Unsubscribe</a>'
+             if unsubscribe_url else '')
     return f'''<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
@@ -470,7 +472,7 @@ def _terminal_email(kicker, title, intro, url, cta, note):
           <p style="margin:0;font-family:{_MAIL_FONT};font-size:12px;color:#6b7682;">Analyst Performance Tracker &middot; Klub Investorů</p>
         </td></tr>
       </table>
-      <div style="max-width:560px;margin:14px auto 0;font-family:{_MAIL_FONT};font-size:11px;color:#9aa5b1;text-align:center;">This is an automated message.</div>
+      <div style="max-width:560px;margin:14px auto 0;font-family:{_MAIL_FONT};font-size:11px;color:#9aa5b1;text-align:center;">This is an automated message.{unsub}</div>
     </td></tr>
   </table>
 </body>
@@ -545,3 +547,66 @@ The Analyst Performance Tracker Team
     )
     sender = send_email_async if background else send_email
     return sender(user.email, subject, body, html)
+
+
+def unsubscribe_token(user):
+    from itsdangerous import URLSafeSerializer
+    return URLSafeSerializer(current_app.config['SECRET_KEY'], salt='hot-stock-unsubscribe').dumps(user.id)
+
+
+def user_from_unsubscribe_token(token):
+    from itsdangerous import URLSafeSerializer, BadSignature
+    from .models import User
+    try:
+        user_id = URLSafeSerializer(current_app.config['SECRET_KEY'], salt='hot-stock-unsubscribe').loads(token)
+    except BadSignature:
+        return None
+    return User.query.get(user_id) if isinstance(user_id, int) else None
+
+
+def send_hot_stock_emails(proposal, sender, recipients):
+    """Alert members about a hot purchase proposal, in the background.
+
+    Each message carries its own unsubscribe link. Returns the number queued.
+    """
+    from flask import url_for
+    from html import escape
+    company = proposal.company_name
+    ticker = proposal.ticker if proposal.ticker != '—' else ''
+    who = sender.full_name or sender.email.split('@')[0]
+    url = url_for('voting.detail', proposal_id=proposal.id, _external=True)
+    label = f'{company} ({ticker})' if ticker else company
+    subject = f'🔥 HOT: {label} – hlasování o nákupu'
+    reason = (proposal.rationale or '').strip()
+    short = reason if len(reason) <= 400 else reason[:400].rstrip() + '…'
+    messages = []
+    for user in recipients:
+        unsubscribe_url = url_for('voting.unsubscribe', token=unsubscribe_token(user), _external=True)
+        body = (f'{who} navrhuje nákup {label} a prosí o rychlé hlasování.\n\n'
+                + (f'{short}\n\n' if short else '')
+                + f'Hlasovat: {url}\n\n'
+                f'Nechcete tato upozornění dostávat? Odhlásit: {unsubscribe_url}\n')
+        html = _terminal_email(
+            kicker='Hot stock · hlasování',
+            title=escape(f'{label}: hlasujte o nákupu'),
+            intro=escape(f'{who} navrhuje nákup a prosí o rychlé hlasování.')
+                  + (f'<br><br><em>{escape(short)}</em>' if short else ''),
+            url=url,
+            cta='Hlasovat',
+            note='Upozornění dostávají všichni aktivní členové klubu.',
+            unsubscribe_url=unsubscribe_url,
+        )
+        messages.append((user.email, subject, body, html))
+
+    app = current_app._get_current_object()
+
+    def _run():
+        with app.app_context():
+            for to, subj, text, markup in messages:
+                try:
+                    send_email(to, subj, text, markup)
+                except Exception as e:
+                    app.logger.error(f'Hot stock email failed: {e}')
+
+    threading.Thread(target=_run, daemon=True, name='hot-stock-emails').start()
+    return len(messages)

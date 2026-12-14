@@ -40,6 +40,11 @@ def _ensure_purchase_opportunity_columns(app):
             statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}opportunity_name VARCHAR(255)")
         if 'opportunity_ticker' not in columns:
             statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}opportunity_ticker VARCHAR(50)")
+        if 'hot_sent_at' not in columns:
+            statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}hot_sent_at TIMESTAMP")
+        if 'users' in inspector.get_table_names() and 'hot_stock_emails' not in {
+                c['name'] for c in inspector.get_columns('users')}:
+            statements.append(f"ALTER TABLE users ADD COLUMN {guard}hot_stock_emails BOOLEAN NOT NULL DEFAULT TRUE")
         if db.engine.dialect.name == 'postgresql':
             for name in ('analysis_id', 'company_id'):
                 if name in columns and not columns[name]['nullable']:

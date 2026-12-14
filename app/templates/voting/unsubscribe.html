@@ -1,0 +1,7 @@
+{% extends 'base.html' %}{% block default_lang %}cs{% endblock %}{% block title %}E-mailová upozornění – KI AM{% endblock %}
+{% block content %}<div class="container py-5" style="max-width:520px">
+<h1 class="h4" data-i18n="voting.unsub_title">Hot stock emails</h1>
+{% if done %}<p class="alert alert-success alert-permanent">{% if user.hot_stock_emails %}<span data-i18n="voting.unsub_back">You will receive hot stock emails again.</span>{% else %}<span data-i18n="voting.unsub_done">You will no longer receive hot stock emails.</span>{% endif %}</p>{% endif %}
+<p><span data-i18n="voting.unsub_for">Account</span>: <strong>{{ user.email }}</strong></p>
+<form method="post">{{ csrf_form.csrf_token }}{% if user.hot_stock_emails %}<button class="btn btn-outline-danger btn-sm" data-i18n="voting.unsub_button">Unsubscribe from hot stock emails</button>{% else %}<input type="hidden" name="resubscribe" value="1"><button class="btn btn-outline-success btn-sm" data-i18n="voting.resub_button">Subscribe again</button>{% endif %}</form>
+</div>{% endblock %}

@@ -92,3 +92,45 @@ dl.ballot-window .ballot-left dd strong{font-size:13px;color:#1f6b40}
 .ballot-comments .comment-add button{border:1px solid #ccddd0;border-radius:2px;background:white;color:#27704a;padding:1px 10px;cursor:pointer}
 .comment-error{display:block;font-size:11px;color:#b83f4a}
 @media(max-width:550px){.ballot-stock .ballot-comments{width:calc(100% + 97px)}.ballot-comments .comment-add input[type=text]{font-size:16px}}
+
+/* 2026-12-14 one composer (company or ticker), screener, share, HOT */
+.voting-composer summary i{color:#17683e}
+.voting-stock-input{display:flex;gap:6px}.voting-stock-input input{flex:1;min-width:0}
+.voting-watchlist-toggle{white-space:nowrap;border:1px solid #cfded3;border-radius:2px;background:#fff;color:#27704a;font-size:11px;padding:0 10px;cursor:pointer}
+.voting-watchlist-toggle[aria-expanded="true"]{background:#e7f5eb;border-color:#73b388}
+.voting-screener{grid-column:1/-1;border:1px solid #dbe7de;background:#fff;padding:8px}
+.screener-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
+.screener-tools input[type=search]{width:180px}.screener-tools small{color:#6c8071;font-size:10px}
+.screener-check{display:inline-flex;gap:4px;align-items:center;font-size:11px;color:#526c59}.voting-composer .screener-check input{width:auto}
+.screener-scroll{max-height:320px;overflow:auto}
+.voting-screen-table{width:100%;border-collapse:collapse;font-size:11.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.voting-screen-table th{position:sticky;top:0;background:#f3f7f4;z-index:1}
+.voting-screen-table th button{border:0;background:none;padding:5px 8px;font:inherit;font-size:10px;font-weight:600;color:#55705d;cursor:pointer}
+.voting-screen-table th[aria-sort] button{color:#17683e}.voting-screen-table th[aria-sort="ascending"] button::after{content:' ↑'}.voting-screen-table th[aria-sort="descending"] button::after{content:' ↓'}
+.voting-screen-table td{padding:5px 8px;border-bottom:1px solid #edf2ee;text-align:right}.voting-screen-table td:first-child,.voting-screen-table td:nth-child(2){text-align:left}
+.voting-screen-table td small{color:#788b7c;font-size:10px}
+.voting-screen-table tbody tr{cursor:pointer}.voting-screen-table tbody tr:hover,.voting-screen-table tbody tr:focus{background:#eef7f1;outline:none}
+.voting-screen-table .pos{color:#1b8b51}.voting-screen-table .neg{color:#b83f4a}
+.screen-held{font-size:9px;background:#e4f3e8;color:#1f6b40;padding:1px 5px;border-radius:8px}
+.voting-hot{grid-column:1/-1;display:flex;gap:7px;align-items:center;font-size:12px;color:#7a3b08}.voting-composer .voting-hot input{width:auto}
+.ballot-hot{font-size:9.5px;font-weight:700;padding:3px 6px;border-radius:9px;background:#fde8d7;color:#9a3412;white-space:nowrap}
+.ballot-share{display:inline-block;position:relative}
+.ballot-share summary{list-style:none;cursor:pointer;font-size:10px;color:#637e6a}.ballot-share summary::-webkit-details-marker{display:none}
+.ballot-share-menu{position:absolute;z-index:20;top:100%;left:0;margin-top:4px;min-width:150px;background:#fff;border:1px solid #d6e4da;box-shadow:0 6px 16px rgba(20,60,40,.12);padding:4px 0;display:flex;flex-direction:column}
+.ballot-share-menu a,.ballot-share-menu button{display:flex;gap:7px;align-items:center;padding:6px 12px;font-size:12px;color:#294732;text-decoration:none;border:0;background:none;text-align:left;cursor:pointer}
+.ballot-share-menu a:hover,.ballot-share-menu button:hover{background:#eef7f1}
+.ballot-hot-form{display:inline}.ballot-actions .ballot-hot-form button{border:0;background:none;padding:0;font-size:10px;color:#9a3412}
+.ballot-actions .ballot-hot-form button[disabled]{color:#9aa39c;cursor:default}
+.voting-detail>a{display:inline-block;margin-bottom:8px;font-size:12px;color:#33764a}.voting-detail .voting-rule{margin-top:10px}
+@media(max-width:550px){.ballot-share-menu{left:auto;right:0}.screener-tools input[type=search]{width:100%}.voting-stock-input input{font-size:16px}}
+.voting-composer form.voting-suggest{max-width:1150px}
+.voting-composer label>span.voting-stock-input{display:flex;gap:6px;margin:0}
+.voting-composer .voting-stock-input input{flex:1;width:auto}
+.voting-composer .screener-tools input[type=search]{width:200px}
+.voting-composer .screener-tools select{width:auto;max-width:220px}
+.voting-composer .screener-check input{width:auto}
+@media(max-width:550px){.voting-composer .screener-tools input[type=search],.voting-composer .screener-tools select{width:100%;max-width:none}}
+.voting-screen-table td:first-child,.voting-screen-table th:first-child{position:sticky;left:0;background:#fff;z-index:2}
+.voting-screen-table thead th:first-child{background:#f3f7f4;z-index:3}
+.voting-screen-table tbody tr:hover td:first-child{background:#eef7f1}
+.voting-screen-table td:nth-child(2){max-width:170px;overflow:hidden;text-overflow:ellipsis}

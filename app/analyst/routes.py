@@ -1120,7 +1120,16 @@ def overview():
     date_to = request.args.get('to')
     scoring = _memo_term_scoring(scoring_key, date_from, date_to)
 
+    from ..utils.club_portfolio import snapshot_view
+    try:
+        requested = date.fromisoformat(request.args['as_of']) if request.args.get('as_of') else None
+    except ValueError:
+        requested = None
+    holdings, holdings_previous, holdings_dates = snapshot_view(requested)
+
     return render_template('analyst/overview.html',
+                           holdings=holdings, holdings_previous=holdings_previous,
+                           holdings_dates=holdings_dates,
                            current_filter=current_filter,
                            calc_method=calc_method,
                            portfolio_performance=portfolio_performance,

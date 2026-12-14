@@ -1,6 +1,6 @@
 from flask_wtf import FlaskForm
 from flask_wtf.file import FileField, FileRequired
-from wtforms import IntegerField, StringField, TextAreaField, SelectField
+from wtforms import BooleanField, IntegerField, StringField, TextAreaField, SelectField
 from wtforms.validators import InputRequired, NumberRange, Length, Optional
 
 
@@ -18,6 +18,15 @@ class OpportunityForm(FlaskForm):
     days = IntegerField(validators=[InputRequired(), NumberRange(min=7, max=30)])
     rationale = TextAreaField(validators=[Optional(), Length(max=2000)])
     file = FileField(validators=[Optional()])
+
+
+class SuggestForm(FlaskForm):
+    """One composer for every proposal: company name or ticker."""
+    stock = StringField(validators=[InputRequired(), Length(min=1, max=120)])
+    days = IntegerField(validators=[InputRequired(), NumberRange(min=7, max=30)])
+    rationale = TextAreaField(validators=[Optional(), Length(max=2000)])
+    file = FileField(validators=[Optional()])
+    hot = BooleanField()
 
 
 class EditRecommendationForm(FlaskForm):
