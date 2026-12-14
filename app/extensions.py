@@ -32,5 +32,13 @@ def load_user(user_id):
 
 @login_manager.unauthorized_handler
 def unauthorized():
-    from flask import jsonify
-    return jsonify({'error': 'Please log in to access this feature'}), 401
+    """Pages send people to the login and back; API and scripted calls get a 401."""
+    from flask import jsonify, redirect, request, url_for
+    wants_json = (request.path.startswith('/api/') or request.is_json
+                  or request.headers.get('X-Requested-With') in ('XMLHttpRequest', 'fetch')
+                  or request.accept_mimetypes.best == 'application/json')
+    if wants_json or request.method != 'GET':
+        return jsonify({'error': 'Please log in to access this feature'}), 401
+    # Same-site relative target only; auth.login re-checks it before redirecting.
+    target = request.full_path if request.query_string else request.path
+    return redirect(url_for('auth.login', next=target))

@@ -1,0 +1,88 @@
+{# Actual club holdings from the uploaded portfolio workbook: purchase price, invested, cash. #}
+{% macro czk(v) %}{{ '{:,.0f}'.format(v|float).replace(',', ' ') }}{% endmacro %}
+<section class="club-holdings" id="club-holdings" aria-labelledby="club-holdings-title">
+  <div class="results-section-head">
+    <h2 id="club-holdings-title"><span data-i18n="holdings.title">Club holdings</span>{% if holdings %} <small>{{ holdings.as_of.strftime('%d.%m.%Y') }}</small>{% endif %}</h2>
+    <div class="club-holdings-tools">
+      {% if holdings_dates|length > 1 %}
+      <form method="get" action="{{ url_for('analyst.overview') }}">
+        {% for k in ('filter','method','term') %}{% if request.args.get(k) %}<input type="hidden" name="{{ k }}" value="{{ request.args.get(k) }}">{% endif %}{% endfor %}
+        <label><span class="visually-hidden" data-i18n="holdings.state">State as of</span>
+        <select name="as_of" class="form-select form-select-sm" onchange="this.form.submit()" aria-label="State as of" data-i18n-aria-label="holdings.state">
+          {% for d in holdings_dates %}<option value="{{ d.isoformat() }}" {% if holdings and d == holdings.as_of %}selected{% endif %}>{{ d.strftime('%d.%m.%Y') }}</option>{% endfor %}
+        </select></label><noscript><button class="btn btn-sm btn-outline-secondary">OK</button></noscript>
+      </form>
+      {% endif %}
+      {% if current_user.is_admin %}
+      <details class="club-holdings-upload">
+        <summary class="btn btn-sm btn-outline-secondary"><i class="bi bi-upload" aria-hidden="true"></i> <span data-i18n="holdings.upload">Upload export</span></summary>
+        <form method="post" action="{{ url_for('admin.club_portfolio_upload') }}" enctype="multipart/form-data">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="file" name="workbook" accept=".xlsx" required class="form-control form-control-sm">
+          <button class="btn btn-sm btn-success" data-i18n="holdings.import">Import</button>
+          <small data-i18n="holdings.upload_help">Standard portfolio workbook (sheet "Pozice"). The same date replaces its earlier upload; other dates stay in history.</small>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+  </div>
+  {% if holdings %}
+  {% set nav = holdings.nav_czk %}{% set invested = holdings.invested_czk %}{% set mv = holdings.market_value_czk %}
+  {% set before = {} %}{% if holdings_previous %}{% for p in holdings_previous.positions %}{% set _ = before.update({p.ticker: p.shares}) %}{% endfor %}{% endif %}
+  <div class="results-stat-strip club-holdings-stats">
+    <div><span data-i18n="holdings.nav">Total (NAV)</span><strong>{{ czk(nav) }}</strong><small>CZK</small></div>
+    <div><span data-i18n="holdings.invested">Invested (purchase)</span><strong>{{ czk(invested) }}</strong><small>CZK</small></div>
+    <div><span data-i18n="holdings.market_value">Market value</span><strong>{{ czk(mv) }}</strong><small>{{ '%.1f'|format(mv / nav * 100 if nav else 0) }} % NAV</small></div>
+    <div><span data-i18n="holdings.unrealised">Unrealised P/L</span><strong class="{{ 'positive' if mv >= invested else 'negative' }}">{{ '+' if mv >= invested }}{{ czk(mv - invested) }}</strong><small>{{ '%+.1f'|format((mv / invested - 1) * 100 if invested else 0) }} %</small></div>
+    <div><span data-i18n="holdings.cash">Cash</span><strong>{{ czk(holdings.cash_czk) }}</strong><small>{{ '%.1f'|format(holdings.cash_czk|float / nav * 100 if nav else 0) }} % NAV</small></div>
+    <div><span data-i18n="board.positions">Positions</span><strong>{{ holdings.positions|length }}</strong></div>
+  </div>
+  <div class="results-table-scroll">
+    <table class="results-table club-holdings-table">
+      <thead><tr>
+        <th scope="col" data-i18n="holdings.stock">Stock</th>
+        <th scope="col" data-i18n="holdings.shares">Shares</th>
+        <th scope="col" data-i18n="holdings.purchase_price">Purchase price</th>
+        <th scope="col" data-i18n="holdings.price">Price</th>
+        <th scope="col" data-i18n="holdings.return">Return</th>
+        <th scope="col" data-i18n="holdings.invested_czk">Invested CZK</th>
+        <th scope="col" data-i18n="holdings.value_czk">Value CZK</th>
+        <th scope="col">% NAV</th>
+      </tr></thead>
+      <tbody>
+      {% for p in holdings.positions|sort(attribute='market_value_czk', reverse=True) %}
+        {% set r = p.return_pct %}{% set prev = before.get(p.ticker) %}
+        <tr>
+          <th scope="row">{{ p.ticker }} <small>{{ p.name or '' }}</small></th>
+          <td>{{ '%g'|format(p.shares|float) }}{% if holdings_previous %}{% if prev is none %} <span class="club-change new" data-i18n="holdings.new">new</span>{% elif prev != p.shares %} <span class="club-change">{{ '%+g'|format(p.shares|float - prev|float) }}</span>{% endif %}{% endif %}</td>
+          <td>{{ '%.2f'|format(p.avg_price|float) if p.avg_price is not none else '—' }} <small>{{ p.currency }}</small></td>
+          <td>{{ '%.2f'|format(p.market_price|float) if p.market_price is not none else '—' }}</td>
+          <td class="{{ '' if r is none else ('positive' if r >= 0 else 'negative') }}">{{ '%+.1f'|format(r) ~ ' %' if r is not none else '—' }}</td>
+          <td>{{ czk(p.cost_czk or 0) }}</td>
+          <td>{{ czk(p.market_value_czk or 0) }}</td>
+          <td>{{ '%.1f'|format((p.market_value_czk|float) / nav * 100 if nav else 0) }}</td>
+        </tr>
+      {% endfor %}
+      {% if holdings_previous %}{% for ticker, shares in before.items() if ticker not in holdings.positions|map(attribute='ticker')|list %}
+        <tr class="club-closed"><th scope="row">{{ ticker }}</th><td colspan="7"><span class="club-change" data-i18n="holdings.sold">sold since</span> {{ holdings_previous.as_of.strftime('%d.%m.%Y') }}</td></tr>
+      {% endfor %}{% endif %}
+      </tbody>
+    </table>
+  </div>
+  <p class="results-footnote"><span data-i18n="holdings.footnote">Purchase price is the broker's average cost in local currency; CZK values use the workbook's FX rates.</span>{% if holdings.fx %} {% for k, v in holdings.fx|dictsort %}{{ k }}/CZK {{ '%.3f'|format(v) }}{{ ' · ' if not loop.last }}{% endfor %}{% endif %}</p>
+  {% else %}
+  <p class="overview-empty" data-i18n="holdings.empty">No portfolio export uploaded yet.</p>
+  {% endif %}
+</section>
+<style>
+.club-holdings{margin-bottom:22px}.club-holdings .results-section-head h2 small{font-size:12px;color:#6b8173;font-weight:500;margin-left:6px}
+.club-holdings-tools{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}.club-holdings-tools form{margin:0}
+.club-holdings-upload summary{list-style:none}.club-holdings-upload summary::-webkit-details-marker{display:none}
+.club-holdings-upload[open] form{display:flex;flex-wrap:wrap;gap:6px;align-items:center;max-width:420px;margin-top:6px;padding:8px;border:1px solid #dbe7de;background:#f7faf7}
+.club-holdings-upload small{flex-basis:100%;font-size:10px;color:#6c8071}
+.club-holdings-stats small{display:block;font-size:10px;color:#6c8071}
+.club-holdings-table td,.club-holdings-table th{white-space:nowrap;font-variant-numeric:tabular-nums}
+.club-holdings-table th small{color:#788b7c;font-weight:400;margin-left:4px}
+.club-change{font-size:10px;background:#eef3ff;color:#2a4d8f;padding:1px 5px;border-radius:8px}.club-change.new{background:#e4f3e8;color:#1f6b40}
+.club-closed{color:#8a948c}
+</style>

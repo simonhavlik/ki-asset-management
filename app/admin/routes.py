@@ -575,6 +575,58 @@ def toggle_user(user_id):
     return redirect(url_for('admin.users'))
 
 
+@admin_bp.route('/club-portfolio/upload', methods=['POST'])
+@admin_required
+def club_portfolio_upload():
+    """Import the standard portfolio workbook (.xlsx) as the holdings snapshot for its date."""
+    from ..utils.club_portfolio import ImportError_, import_snapshot, parse_workbook
+    file = request.files.get('workbook')
+    back = url_for('analyst.overview', _anchor='club-holdings')
+    if not file or not file.filename.lower().endswith('.xlsx'):
+        flash('Choose the portfolio workbook (.xlsx).', 'warning')
+        return redirect(back)
+    try:
+        parsed = parse_workbook(file.stream)
+        summary = import_snapshot(parsed, secure_filename(file.filename), current_user.id)
+    except ImportError_ as exc:
+        db.session.rollback()
+        flash(f'Portfolio not imported: {exc}', 'danger')
+        return redirect(back)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Club portfolio import failed')
+        flash('Portfolio not imported: unexpected error, see logs.', 'danger')
+        return redirect(back)
+    db.session.add(ActivityLog(user_id=current_user.id, action='club_portfolio_import',
+                               details=f"{summary['as_of']} {summary['positions']} positions"))
+    db.session.commit()
+    parts = [f"Portfolio as of {summary['as_of'].strftime('%d.%m.%Y')} "
+             f"{'replaced' if summary['replaced'] else 'imported'}: {summary['positions']} positions, "
+             f"cash {summary['cash']:,.0f} CZK."]
+    if summary['previous']:
+        parts.append(f"Since {summary['previous'].strftime('%d.%m.%Y')}: new {', '.join(summary['new']) or '–'}; "
+                     f"sold {', '.join(summary['closed']) or '–'}; changed {', '.join(summary['changed']) or '–'}.")
+    if summary['costs_filled']:
+        parts.append('Purchase prices filled: ' + ', '.join(summary['costs_filled']) + '.')
+    if summary['unmatched']:
+        parts.append('Not linked to a club company: ' + ', '.join(summary['unmatched']) + '.')
+    flash(' '.join(parts), 'success')
+    return redirect(url_for('analyst.overview', as_of=summary['as_of'].isoformat(), _anchor='club-holdings'))
+
+
+@admin_bp.route('/users/<int:user_id>/hot-emails', methods=['POST'])
+@admin_required
+def toggle_hot_emails(user_id):
+    """Hot-stock proposal emails on/off for one member."""
+    user = User.query.get_or_404(user_id)
+    user.hot_stock_emails = not user.hot_stock_emails
+    db.session.add(ActivityLog(user_id=current_user.id, action='hot_stock_emails',
+                               details=f'{user.email}: {"on" if user.hot_stock_emails else "off"}'))
+    db.session.commit()
+    flash(f'Hot stock emails {"on" if user.hot_stock_emails else "off"} for {user.email}.', 'success')
+    return redirect(url_for('admin.users', page=request.args.get('page', 1, type=int)))
+
+
 @admin_bp.route('/upload-csv', methods=['GET', 'POST'])
 @admin_required
 def upload_csv():

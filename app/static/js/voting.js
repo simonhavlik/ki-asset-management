@@ -10,20 +10,106 @@
     const input = box.querySelector(field);
     if (input) input.focus({preventScroll: true});
   }
-  document.querySelectorAll('a[href="#new-opportunity"]').forEach(link => {
-    link.addEventListener('click', event => {
-      event.preventDefault();
-      reveal(document.getElementById('new-opportunity'), 'input[name="company_name"]');
-    });
-  });
+  const stockInput = composer && composer.querySelector('input[name="stock"]');
+  const screener = document.querySelector('[data-screener]');
+  const screenToggle = document.querySelector('[data-watchlist-toggle]');
+  function fillStock(name) {
+    reveal(composer, 'input[name="stock"]');
+    if (stockInput && name) stockInput.value = name;
+    if (screener && name) { screener.hidden = true; screenToggle.setAttribute('aria-expanded', 'false'); }
+  }
   document.querySelectorAll('a[href="#new-proposal"]').forEach(link => {
     link.addEventListener('click', event => {
       event.preventDefault();
-      reveal(composer, 'select[name="analysis_id"]');
-      if (link.dataset.selectAnalysis) {
-        document.getElementById('proposal-analysis').value = link.dataset.selectAnalysis;
-      }
+      fillStock(link.dataset.fillStock);
     });
+  });
+
+  // Screener: watchlist stocks by stored metrics; a row fills the composer.
+  if (screener && screenToggle) {
+    screenToggle.addEventListener('click', () => {
+      screener.hidden = !screener.hidden;
+      screenToggle.setAttribute('aria-expanded', String(!screener.hidden));
+      if (!screener.hidden) screener.querySelector('[data-screen-filter]').focus();
+    });
+    const body = screener.querySelector('tbody');
+    const filter = screener.querySelector('[data-screen-filter]');
+    const sector = screener.querySelector('[data-screen-sector]');
+    const held = screener.querySelector('[data-screen-portfolio]');
+    function applyFilter() {
+      const q = filter.value.trim().toLowerCase();
+      body.querySelectorAll('tr[data-name]').forEach(row => {
+        row.hidden = Boolean((q && !row.dataset.name.includes(q)) || (sector.value && row.dataset.sector !== sector.value)
+          || (held.checked && row.dataset.held === '1'));
+      });
+    }
+    [filter, sector, held].forEach(el => el.addEventListener('input', applyFilter));
+    held.addEventListener('change', applyFilter);
+    screener.querySelectorAll('[data-sort]').forEach(button => {
+      button.addEventListener('click', () => {
+        const th = button.closest('th');
+        const index = th.cellIndex;
+        // First click shows the "better" end first (low P/E, high growth).
+        const first = button.dataset.better === 'high' ? 'descending' : 'ascending';
+        const next = th.getAttribute('aria-sort') === first ? (first === 'ascending' ? 'descending' : 'ascending') : first;
+        screener.querySelectorAll('th[aria-sort]').forEach(h => h.removeAttribute('aria-sort'));
+        th.setAttribute('aria-sort', next);
+        const dir = next === 'ascending' ? 1 : -1;
+        const rows = Array.from(body.querySelectorAll('tr[data-name]'));
+        const value = row => {
+          const cell = row.cells[index];
+          if (index < 2) return cell.textContent.trim().toLowerCase();
+          return cell.dataset.v === '' ? null : Number(cell.dataset.v);
+        };
+        rows.sort((a, b) => {
+          const x = value(a), y = value(b);
+          if (x === null || x === '') return 1;   // missing data always last
+          if (y === null || y === '') return -1;
+          return (x > y ? 1 : x < y ? -1 : 0) * dir;
+        });
+        rows.forEach(row => body.append(row));
+      });
+    });
+    body.addEventListener('click', event => {
+      const row = event.target.closest('tr[data-fill-stock]');
+      if (row) fillStock(row.dataset.fillStock);
+    });
+    body.addEventListener('keydown', event => {
+      const row = event.target.closest('tr[data-fill-stock]');
+      if (row && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); fillStock(row.dataset.fillStock); }
+    });
+  }
+
+  // Share: the phone's own share sheet when there is one, else the menu of links.
+  document.addEventListener('click', async event => {
+    const summary = event.target.closest('[data-share] > summary');
+    if (summary) {
+      const box = summary.parentElement;
+      const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+      if (navigator.share && coarse && !box.open) {
+        event.preventDefault();
+        try {
+          await navigator.share({title: box.dataset.shareTitle, text: box.dataset.shareText, url: box.dataset.shareUrl});
+        } catch (error) { /* cancelled */ }
+        return;
+      }
+      document.querySelectorAll('[data-share][open]').forEach(other => { if (other !== box) other.open = false; });
+      return;
+    }
+    const copy = event.target.closest('[data-copy-link]');
+    if (copy) {
+      try {
+        await navigator.clipboard.writeText(copy.dataset.copyLink);
+        const lang = window.LANG;
+        copy.querySelector('span').textContent = (lang && lang.texts[lang.current]['voting.copied']) || 'Copied';
+      } catch (error) {
+        window.prompt('', copy.dataset.copyLink);
+      }
+      return;
+    }
+    if (!event.target.closest('[data-share]')) {
+      document.querySelectorAll('[data-share][open]').forEach(box => { box.open = false; });
+    }
   });
 
   const sortDate = document.querySelector('[data-sort-analysis-date]');
@@ -138,6 +224,7 @@
     }
   }
 
+  if (!list.dataset.liveUrl) return;  // the detail page has no live list
   setInterval(refresh, 30000);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refresh();

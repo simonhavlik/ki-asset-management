@@ -67,6 +67,96 @@ def opportunity_companies():
         Analysis, Analysis.company_id == Company.id).distinct().order_by(Company.name).all()]
 
 
+TICKER_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9.\-:]{0,14}$')
+
+
+def suggestion_choices():
+    """Every analysed company for the composer, watchlist/portfolio first: (name, ticker, status)."""
+    rows = db.session.query(Company.name, Company.ticker_symbol, Analysis.status, Analysis.analysis_date).join(
+        Analysis, Analysis.company_id == Company.id).order_by(Company.name, Analysis.analysis_date.desc()).all()
+    latest = {}
+    for name, ticker, status, _ in rows:
+        latest.setdefault(name, (name, ticker, status))
+    watch = [r for r in latest.values() if r[2] in ('On Watchlist', 'Portfolio')]
+    rest = [r for r in latest.values() if r[2] not in ('On Watchlist', 'Portfolio')]
+    return watch, rest
+
+
+SCREEN_METRICS = [
+    # key, label, kind ('pct' = fraction shown as %, 'x' = multiple, 'num'), better ('low'/'high')
+    ('return_since', 'Return since analysis', 'pct_points', 'high'),
+    ('upside', 'Upside to target', 'pct', 'high'),
+    ('forwardPE', 'P/E fwd', 'x', 'low'),
+    ('priceToSalesTrailing12Months', 'P/S', 'x', 'low'),
+    ('enterpriseToEbitda', 'EV/EBITDA', 'x', 'low'),
+    ('fcfYield', 'FCF yield', 'pct', 'high'),
+    ('revenueGrowth', 'Revenue growth', 'pct', 'high'),
+    ('returnOnEquity', 'ROE', 'pct', 'high'),
+    ('operatingMargins', 'Op. margin', 'pct', 'high'),
+    ('52WeekChange', '52w change', 'pct', 'high'),
+    ('dividendYield', 'Div. yield', 'pct', 'high'),
+    ('beta', 'Beta', 'num', 'low'),
+]
+
+
+def screener_rows():
+    """Watchlist/portfolio companies with stored metrics. One DB read each; no network."""
+    from ..models import PerformanceCalculation
+    from ..utils.company_fundamentals import fundamentals_context
+    latest = {}
+    for analysis in Analysis.query.options(joinedload(Analysis.company)).filter(
+            Analysis.analysis_date <= date.today()).order_by(Analysis.analysis_date.desc(), Analysis.id.desc()).all():
+        latest.setdefault(analysis.company_id, analysis)
+    watched = {cid: a for cid, a in latest.items() if a.status in ('On Watchlist', 'Portfolio')}
+    if not watched:
+        return []
+    returns = {}
+    for calc in PerformanceCalculation.query.filter(PerformanceCalculation.analysis_id.in_(
+            [a.id for a in watched.values()])).order_by(PerformanceCalculation.calculation_date).all():
+        returns[calc.analysis_id] = float(calc.return_pct)
+    try:
+        stats = {r['company'].id: r for r in fundamentals_context([a.company for a in watched.values()])['fundamentals']}
+    except Exception:
+        stats = {}
+    rows = []
+    for cid, analysis in watched.items():
+        info = stats.get(cid, {})
+        numeric = dict(info.get('numeric') or {})
+        price, target = numeric.get('regularMarketPrice'), numeric.get('targetMeanPrice')
+        numeric['upside'] = (target / price - 1) if price and target else None
+        numeric['return_since'] = returns.get(analysis.id)
+        rows.append(dict(name=analysis.company.name, ticker=analysis.company.ticker_symbol or '',
+                         status=analysis.status, date=analysis.analysis_date,
+                         sector=info.get('sector') or getattr(analysis.company, 'sector', None) or '',
+                         metrics={key: numeric.get(key) for key, *_ in SCREEN_METRICS}))
+    return sorted(rows, key=lambda r: r['name'].lower())
+
+
+def resolve_suggestion(text):
+    """Typed company name or ticker -> (company or None, display name, ticker or None).
+
+    Never calls a price service: an unknown ticker stays the name until someone edits it.
+    """
+    clean = ' '.join((text or '').split())
+    # "Name (TICKER)" or "Name · TICKER" from the picker
+    match = re.fullmatch(r'(.+?)\s*(?:\((\S+)\)|·\s*(\S+))', clean)
+    candidates = [clean] + ([match[1]] if match else [])
+    for value in candidates:
+        company = Company.query.filter(func.lower(Company.name) == value.lower()).order_by(Company.id).first()
+        if company:
+            return company, company.name, company.ticker_symbol
+    ticker = (match[2] or match[3]) if match else clean
+    if ticker and TICKER_RE.match(ticker):
+        company = Company.query.filter(func.upper(Company.ticker_symbol) == ticker.upper()).order_by(Company.id).first()
+        if company:
+            return company, company.name, company.ticker_symbol
+    if match:
+        return None, match[1], (match[2] or match[3]).upper()
+    if TICKER_RE.match(clean) and ' ' not in clean and len(clean) <= 8:
+        return None, clean.upper(), clean.upper()
+    return None, clean, None
+
+
 def opportunity_reason(proposal, by_analyst):
     if proposal.analysis_id is None:
         return 'opportunity_new'
@@ -100,7 +190,8 @@ def local_time(value):
     return value.astimezone(ZoneInfo('Europe/Prague')).strftime('%d.%m.%Y %H:%M')
 
 
-def proposal_rows(user_id, history=False, page=1, now=None):
+def proposal_rows(user_id, history=False, page=1, now=None, only_id=None):
+    """One page of list rows, or (only_id) the single row the detail page reuses."""
     now = now or datetime.utcnow()
     counts = db.session.query(Ballot.recommendation_id,
         func.sum(case((Ballot.vote.is_(True), 1), else_=0)).label('yes'),
@@ -112,7 +203,9 @@ def proposal_rows(user_id, history=False, page=1, now=None):
         counts, counts.c.recommendation_id == Proposal.id).outerjoin(mine, mine.c.recommendation_id == Proposal.id).outerjoin(
         files, files.c.recommendation_id == Proposal.id)
     condition = (Proposal.withdrawn_at.is_(None)) & (Proposal.expires_at > now)
-    if history:
+    if only_id is not None:
+        query = query.filter(Proposal.id == only_id)
+    elif history:
         query = query.filter(~condition).order_by(func.coalesce(Proposal.withdrawn_at, Proposal.expires_at).desc(), Proposal.id.desc())
     else:
         query = query.filter(condition).order_by(func.coalesce(counts.c.yes, 0).desc(), Proposal.expires_at, Proposal.id)

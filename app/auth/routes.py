@@ -23,15 +23,15 @@ def login():
         is_valid, error = validate_email(normalized_email)
         if not is_valid:
             flash('Invalid email format.', 'danger')
-            return redirect(url_for('auth.login'))
+            return redirect(url_for('auth.login', next=request.args.get('next')))
         user = User.query.filter_by(email=normalized_email).first()
         if user is None or not user.check_password(form.password.data):
             flash('Invalid email or password.', 'danger')
             log_activity(user, 'login_failed', f'Failed login attempt for {form.email.data}')
-            return redirect(url_for('auth.login'))
+            return redirect(url_for('auth.login', next=request.args.get('next')))
         if not user.is_active:
             flash('Your account is inactive. Please contact an administrator.', 'warning')
-            return redirect(url_for('auth.login'))
+            return redirect(url_for('auth.login', next=request.args.get('next')))
         login_user(user, remember=form.remember.data)
         user.last_login = datetime.utcnow()
         db.session.commit()

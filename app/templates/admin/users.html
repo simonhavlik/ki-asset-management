@@ -22,6 +22,7 @@
                         <th>Full Name</th>
                         <th>Role</th>
                         <th>Status</th>
+                        <th title="Emails when a member marks a purchase proposal as HOT">Hot stock emails</th>
                         <th>Last Login</th>
                         <th>Actions</th>
                     </tr>
@@ -52,6 +53,16 @@
                             {% endif %}
                         </td>
                         <td>
+                            <form method="POST" action="{{ url_for('admin.toggle_hot_emails', user_id=user.id, page=pagination.page) }}" class="d-inline">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <div class="form-check form-switch m-0">
+                                    <input class="form-check-input" type="checkbox" role="switch" aria-label="Hot stock emails for {{ user.email }}"
+                                           {% if user.hot_stock_emails %}checked{% endif %} onchange="this.form.submit()">
+                                </div>
+                                <noscript><button class="btn btn-sm btn-link p-0">{{ 'Turn off' if user.hot_stock_emails else 'Turn on' }}</button></noscript>
+                            </form>
+                        </td>
+                        <td>
                             {% if user.last_login %}
                                 {{ user.last_login.strftime('%Y‑%m‑%d %H:%M') }}
                             {% else %}
@@ -78,7 +89,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="7" class="text-center text-muted py-3">No users found.</td>
+                        <td colspan="8" class="text-center text-muted py-3">No users found.</td>
                     </tr>
                     {% endfor %}
                 </tbody>

@@ -9,11 +9,14 @@ from ..models import (Analysis, SystemSettings, PurchaseRecommendation as Propos
                       PurchaseRecommendationAttachment as Attachment,
                       PurchaseRecommendationComment as Comment)
 from .forms import (AttachmentForm, BallotForm, CommentForm, EditRecommendationForm, EligibilityForm,
-                    ExtendForm, OpportunityForm, RecommendationForm, WithdrawForm)
+                    ExtendForm, OpportunityForm, RecommendationForm, SuggestForm, WithdrawForm)
 from . import storage
 from .service import (active, analyst_authors, analyst_vote_counts, board_counts, comments_for, days_left,
                       eligibility_mode, eligible_analyses, local_time, opportunity_companies,
-                      opportunity_reason, opportunity_target, proposal_rows)
+                      opportunity_reason, opportunity_target, proposal_rows, resolve_suggestion,
+                      screener_rows, suggestion_choices, SCREEN_METRICS)
+
+HOT_COOLDOWN = timedelta(hours=1)
 
 voting_bp = Blueprint('voting', __name__)
 
@@ -22,12 +25,26 @@ voting_bp = Blueprint('voting', __name__)
 def voting_entry_point():
     def active_proposal_count():
         return Proposal.query.filter(Proposal.withdrawn_at.is_(None), Proposal.expires_at > datetime.utcnow()).count()
-    return dict(active_proposal_count=active_proposal_count, local_time=local_time)
+    return dict(active_proposal_count=active_proposal_count, local_time=local_time,
+                hot_ready_at=hot_ready_at)
+
+
+def hot_ready_at(proposal, now=None):
+    """None when a hot-stock email can go out now, else the earliest time it can."""
+    if proposal.hot_sent_at is None:
+        return None
+    ready = proposal.hot_sent_at + HOT_COOLDOWN
+    return ready if ready > (now or datetime.utcnow()) else None
 
 
 @voting_bp.before_request
-@login_required
 def require_member():
+    # The emailed unsubscribe link works without signing in.
+    if request.endpoint == 'voting.unsubscribe':
+        return None
+    if not current_user.is_authenticated:
+        from ..extensions import login_manager
+        return login_manager.unauthorized()
     if not current_user.is_active:
         abort(403)
 
@@ -80,7 +97,13 @@ def page_context(history=False):
                 can_propose=bool(proposable-active_owned),
                 csrf_form=WithdrawForm(), create_form=RecommendationForm(),
                 opportunity_form=OpportunityForm(), opportunity_names=opportunity_companies(),
-                notice=request.args.get('notice') if request.args.get('notice') in ('created','voted','removed','extended','renewed','withdrawn','deleted','attachment_removed','settings_saved') else None)
+                suggest_form=SuggestForm(), suggest_choices=suggestion_choices(),
+                screen_rows=screener_rows() if not history else [], screen_metrics=SCREEN_METRICS,
+                notice=request.args.get('notice') if request.args.get('notice') in NOTICES else None)
+
+
+NOTICES = ('created', 'voted', 'removed', 'extended', 'renewed', 'withdrawn', 'deleted', 'attachment_removed',
+           'settings_saved', 'hot_sent', 'created_hot', 'renewed_hot', 'hot_wait', 'hot_closed')
 
 
 @voting_bp.get('/')
@@ -111,27 +134,39 @@ def live():
     return response
 
 
+def upload_metadata(file):
+    """(metadata, error response) for an optional file on a new proposal."""
+    if not file:
+        return None, None
+    if not storage.configured():
+        return None, outcome('attachment_unavailable', 503)
+    try:
+        return storage.validate_upload(file), None
+    except ValueError as exc:
+        return None, outcome(str(exc), 400)
+
+
 @voting_bp.post('/propose')
 def propose():
     form = RecommendationForm()
     if not form.validate_on_submit():
         return outcome('invalid', 400)
-    metadata = None
-    if form.file.data:
-        if not storage.configured():
-            return outcome('attachment_unavailable', 503)
-        try:
-            metadata = storage.validate_upload(form.file.data)
-        except ValueError as exc:
-            return outcome(str(exc), 400)
+    metadata, error = upload_metadata(form.file.data)
+    if error:
+        return error
+    return create_analysis_proposal(form.analysis_id.data, form.days.data, form.rationale.data,
+                                    form.file.data, metadata)
+
+
+def create_analysis_proposal(analysis_id, days, rationale, file, metadata, hot=False):
     # Company-level lock also covers two analyses of the same stock.
     from ..models import Company
-    company_id = db.session.query(Analysis.company_id).filter_by(id=form.analysis_id.data).scalar()
+    company_id = db.session.query(Analysis.company_id).filter_by(id=analysis_id).scalar()
     if company_id is None: return outcome('not_eligible',403)
     db.session.query(Company).filter_by(id=company_id).with_for_update().first()
     mode = eligibility_mode()
     author_filter = None if can_administer() else current_user.id
-    match = next(((a, yes, no) for a, yes, no in eligible_analyses(mode, author_filter) if a.id == form.analysis_id.data), None)
+    match = next(((a, yes, no) for a, yes, no in eligible_analyses(mode, author_filter) if a.id == analysis_id), None)
     if match is None:
         return outcome('not_eligible', 403)
     now = datetime.utcnow()
@@ -144,20 +179,22 @@ def propose():
         if error:
             return outcome(error, 409)
     if previous:
-        renew_proposal(previous, form.days.data, mode, yes, no, now, form.rationale.data, analysis.id, kind='analysis')
+        renew_proposal(previous, days, mode, yes, no, now, rationale, analysis.id, kind='analysis')
         db.session.commit()
-        return finish_proposal(previous.id, 'renewed', form.file.data, metadata)
+        return finish_proposal(previous.id, 'renewed', file, metadata, hot)
     p = Proposal(analysis_id=analysis.id, company_id=analysis.company_id, author_id=current_user.id, created_at=now,
                  window_started_at=now,
-                 expires_at=now+timedelta(days=form.days.data), rationale=(form.rationale.data or '').strip(),
+                 expires_at=now+timedelta(days=days), rationale=(rationale or '').strip(),
                  eligibility_mode=mode, board_yes=yes, board_no=no)
     db.session.add(p); db.session.flush()
-    event(p, 'created', days=form.days.data, expires_at=p.expires_at.isoformat(), eligibility_mode=mode, board_yes=yes, board_no=no)
+    event(p, 'created', days=days, expires_at=p.expires_at.isoformat(), eligibility_mode=mode, board_yes=yes, board_no=no)
     db.session.commit()
-    return finish_proposal(p.id, 'created', form.file.data, metadata)
+    return finish_proposal(p.id, 'created', file, metadata, hot)
 
 
-def finish_proposal(proposal_id, notice, file, metadata):
+def finish_proposal(proposal_id, notice, file, metadata, hot=False):
+    if hot and send_hot(locked_proposal(proposal_id)):
+        notice += '_hot'
     if metadata is None:
         return outcome(notice)
     error, _ = store_attachment(proposal_id, file, metadata)
@@ -190,19 +227,17 @@ def propose_opportunity():
         return outcome('invalid_opportunity', 400)
     name = ' '.join(form.company_name.data.split())
     ticker = ' '.join((form.ticker.data or '').split()).upper() or None
-    metadata = None
-    if form.file.data:
-        if not storage.configured():
-            return outcome('attachment_unavailable', 503)
-        try:
-            metadata = storage.validate_upload(form.file.data)
-        except ValueError as exc:
-            return outcome(str(exc), 400)
+    metadata, error = upload_metadata(form.file.data)
+    if error:
+        return error
+    return create_opportunity(name, ticker, form.days.data, form.rationale.data, form.file.data, metadata)
+
+
+def create_opportunity(name, ticker, days, rationale, file, metadata, hot=False):
     from ..models import Company
     company, analysis = opportunity_target(name)
     now = datetime.utcnow()
-    days = form.days.data
-    rationale = (form.rationale.data or '').strip()
+    rationale = (rationale or '').strip()
     if company is not None:
         db.session.query(Company).filter_by(id=company.id).with_for_update().first()
         previous = Proposal.query.filter_by(company_id=company.id, author_id=current_user.id).with_for_update().first()
@@ -222,7 +257,7 @@ def propose_opportunity():
         if company is None:
             previous.opportunity_ticker = ticker or previous.opportunity_ticker
         db.session.commit()
-        return finish_proposal(previous.id, 'renewed', form.file.data, metadata)
+        return finish_proposal(previous.id, 'renewed', file, metadata, hot)
     p = Proposal(kind='opportunity', analysis_id=analysis.id if analysis else None,
                  company_id=company.id if company else None,
                  opportunity_name=None if company else name, opportunity_ticker=None if company else ticker,
@@ -233,7 +268,92 @@ def propose_opportunity():
     event(p, 'created', days=days, expires_at=p.expires_at.isoformat(), eligibility_mode='opportunity',
           board_yes=yes, board_no=no, opportunity=name)
     db.session.commit()
-    return finish_proposal(p.id, 'created', form.file.data, metadata)
+    return finish_proposal(p.id, 'created', file, metadata, hot)
+
+
+@voting_bp.post('/suggest')
+def suggest():
+    """The single composer: a company or ticker, routed to the right kind of proposal.
+
+    An eligible analysis the member may propose becomes a normal proposal; anything
+    else (new ticker, someone else's or an unapproved analysis) becomes an opportunity.
+    """
+    form = SuggestForm()
+    if not form.validate_on_submit():
+        return outcome('invalid_opportunity', 400)
+    company, name, ticker = resolve_suggestion(form.stock.data)
+    if not name:
+        return outcome('invalid_opportunity', 400)
+    metadata, error = upload_metadata(form.file.data)
+    if error:
+        return error
+    hot = bool(form.hot.data)
+    if company is not None:
+        author_filter = None if can_administer() else current_user.id
+        own = next((a for a, _, _ in eligible_analyses(eligibility_mode(), author_filter)
+                    if a.company_id == company.id), None)
+        if own is not None:
+            return create_analysis_proposal(own.id, form.days.data, form.rationale.data, form.file.data,
+                                            metadata, hot)
+    return create_opportunity(name, ticker, form.days.data, form.rationale.data, form.file.data, metadata, hot)
+
+
+def hot_recipients(sender_id):
+    from ..models import User
+    return User.query.filter(User.is_active.is_(True), User.hot_stock_emails.is_(True),
+                             User.password_hash.isnot(None), User.id != sender_id).all()
+
+
+def send_hot(p):
+    """Email all opted-in members about p (row locked by the caller). False during the cooldown."""
+    from ..email_service import send_hot_stock_emails
+    now = datetime.utcnow()
+    if not active(p, now) or hot_ready_at(p, now):
+        db.session.rollback()
+        return False
+    recipients = hot_recipients(current_user.id)
+    p.hot_sent_at = now
+    event(p, 'hot_sent', recipients=len(recipients))
+    db.session.commit()
+    send_hot_stock_emails(p, current_user, recipients)
+    return True
+
+
+@voting_bp.post('/<int:proposal_id>/hot')
+def hot(proposal_id):
+    """Re-alert everyone about an active proposal, at most once an hour."""
+    if not WithdrawForm().validate_on_submit():
+        return outcome('invalid', 400)
+    p = locked_proposal(proposal_id)
+    if not can_edit_proposal(p):
+        abort(403)
+    if not active(p):
+        db.session.rollback()
+        return outcome('hot_closed', 409)
+    if not send_hot(p):
+        return outcome('hot_wait', 429)
+    return redirect(url_for('voting.index', notice='hot_sent', _anchor=f'proposal-{p.id}'), code=303)
+
+
+@voting_bp.route('/unsubscribe/<token>', methods=['GET', 'POST'])
+def unsubscribe(token):
+    """One click from the email. GET only asks, so link scanners cannot unsubscribe anyone."""
+    from ..email_service import user_from_unsubscribe_token
+    user = user_from_unsubscribe_token(token)
+    if user is None:
+        abort(404)
+    done = False
+    if request.method == 'POST':
+        if not WithdrawForm().validate_on_submit():
+            abort(400)
+        resubscribe = request.form.get('resubscribe') == '1'
+        user.hot_stock_emails = resubscribe
+        from ..models import ActivityLog
+        db.session.add(ActivityLog(user_id=user.id, action='hot_stock_emails',
+                                   details='resubscribed' if resubscribe else 'unsubscribed by email link'))
+        db.session.commit()
+        done = True
+    return render_template('voting/unsubscribe.html', user=user, done=done, csrf_form=WithdrawForm())
 
 
 @voting_bp.post('/<int:proposal_id>/renew')
@@ -405,9 +525,12 @@ def settings():
 @voting_bp.get('/<int:proposal_id>')
 def detail(proposal_id):
     p = db.get_or_404(Proposal,proposal_id)
+    rows, _ = proposal_rows(current_user.id, only_id=p.id)
     votes = Ballot.query.filter_by(recommendation_id=p.id).all()
     events = Event.query.options(joinedload(Event.actor)).filter_by(recommendation_id=p.id).order_by(Event.created_at,Event.id).all()
-    return render_template('voting/detail.html',p=p,yes=sum(v.vote for v in votes),no=sum(not v.vote for v in votes),
+    return render_template('voting/detail.html',p=p,rows=rows,history=not active(p),page=1,
+                           notice=request.args.get('notice') if request.args.get('notice') in NOTICES else None,
+                           yes=sum(v.vote for v in votes),no=sum(not v.vote for v in votes),
                            events=events,is_active=active(p),days_left=days_left(p),
                            comments=comments_for([p.id]).get(p.id, []),csrf_form=WithdrawForm(),
                            by_analyst=(p.analysis_id,p.author_id) in analyst_authors([p]),

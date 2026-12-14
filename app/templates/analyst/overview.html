@@ -39,6 +39,8 @@
     </div>
   </header>
 
+  {% include 'analyst/_club_holdings.html' %}
+
   <form method="get" action="{{ url_for('analyst.overview') }}" class="results-filters overview-filters">
     <label><span data-i18n="overview.selection">Positions</span>
       <select name="filter" class="form-select form-select-sm">
