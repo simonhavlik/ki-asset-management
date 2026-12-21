@@ -206,3 +206,29 @@ def test_sorting_filters_and_search(wall_case):
     found = client_for(app).get('/wall?q=beta').get_data(as_text=True)
     assert 'Beta idea' in found and 'Alpha idea' not in found
     assert 'Alpha idea' not in client_for(app).get('/wall?sentiment=bearish').get_data(as_text=True)
+
+
+def test_comment_from_the_list_without_opening_the_idea(wall_case):
+    app, (author, member, _), _ = wall_case
+    idea = post_idea(client_for(app, author))
+    m = client_for(app, member)
+    for n in range(3):
+        r = m.post(f'/wall/idea/{idea.id}/comment', data=dict(content=f'Point {n}', compact='1', next='/wall'),
+                   headers={'X-Requested-With': 'XMLHttpRequest'})
+        assert r.status_code == 200
+    json = r.get_json()
+    assert json['count'] == 3 and 'Point 2' in json['html'] and 'is-compact' in json['html']
+
+    # The list shows the two newest comments, a link to the rest and a reply box.
+    html = m.get('/wall').get_data(as_text=True)
+    assert 'Point 1' in html and 'Point 2' in html and 'Point 0' not in html
+    assert 'All comments</span> (3)' in html and 'data-comment-form' in html
+    # Signed out, the comments show but there is no box.
+    anon = client_for(app).get('/wall').get_data(as_text=True)
+    assert 'Point 2' in anon and 'data-comment-form' not in anon
+
+    # A plain form post (no script) returns to the list.
+    r = m.post(f'/wall/idea/{idea.id}/comment', data=dict(content='No JS', next=f'/wall#idea-{idea.id}'))
+    assert r.status_code == 303 and r.headers['Location'].endswith(f'/wall#idea-{idea.id}')
+    bad = m.post(f'/wall/idea/{idea.id}/comment', data=dict(content=''), headers={'X-Requested-With': 'XMLHttpRequest'})
+    assert bad.status_code == 400

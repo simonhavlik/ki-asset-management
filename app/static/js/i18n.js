@@ -34,6 +34,14 @@
 
     var TEXTS = {
     "en": {
+        "wall.all_comments": "All comments",
+        "wall.comment_failed": "The comment could not be saved. Try again.",
+        "wall.attach_more": "Attach files",
+        "wall.share": "Share",
+        "wall.link_copied": "Link copied",
+        "wall.cancel": "Cancel",
+        "wall.ph_join_conversation": "Join the conversation",
+        "wall.comment": "Comment",
         "wall.all": "All",
         "wall.attach": "Attach",
         "wall.attach_files": "Attach files (optional)",
@@ -1315,6 +1323,14 @@
         "polish.collected": "Retrieved"
     },
     "cs": {
+        "wall.all_comments": "Všechny komentáře",
+        "wall.comment_failed": "Komentář se nepodařilo uložit. Zkuste to znovu.",
+        "wall.attach_more": "Přiložit soubory",
+        "wall.share": "Sdílet",
+        "wall.link_copied": "Odkaz zkopírován",
+        "wall.cancel": "Zrušit",
+        "wall.ph_join_conversation": "Zapojte se do diskuse",
+        "wall.comment": "Komentovat",
         "wall.all": "Vše",
         "wall.attach": "Přiložit",
         "wall.attach_files": "Přiložit soubory (nepovinné)",

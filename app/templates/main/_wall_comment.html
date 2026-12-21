@@ -1,0 +1,21 @@
+{#- One comment. Needs c, op_id (the idea's author), compact (list view), next. -#}
+<li class="wf-c{{ ' is-compact' if compact else '' }}" id="comment-{{ c.id }}">
+  {% if not compact %}<span class="wf-avatar" aria-hidden="true">{{ (c.author|display_name)[0]|upper }}</span>{% endif %}
+  <div class="wf-c-body">
+    <div class="wf-c-head">
+      <strong>{{ c.author|display_name }}</strong>
+      {% if c.author_id == op_id %}<span class="wf-op" data-i18n="wall.op">author</span>{% endif %}
+      <time datetime="{{ c.created_at.isoformat() }}Z" title="{{ local_time(c.created_at) }}">{{ c.created_at|ago }}</time>
+      {% if compact %}<span class="wf-c-text">{{ c.content|wall_text }}</span>{% endif %}
+      {% if current_user.is_authenticated and (c.author_id == current_user.id or current_user.is_admin) %}
+      <form method="post" action="{{ url_for('main.delete_comment', comment_id=c.id) }}" class="wf-c-del"
+            data-confirm-key="wall.confirm_delete_comment" data-confirm-text="Delete this comment?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="{{ next }}">
+        <button type="submit" title="Delete comment" aria-label="Delete comment" data-i18n-title="wall.delete_comment" data-i18n-aria-label="wall.delete_comment"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+      </form>
+      {% endif %}
+    </div>
+    {% if not compact %}<div class="wf-c-text">{{ c.content|wall_text }}</div>{% endif %}
+  </div>
+</li>

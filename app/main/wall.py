@@ -25,6 +25,7 @@ from ..voting import storage
 from .routes import main_bp
 
 PER_PAGE = 20
+LIST_COMMENTS = 2
 SORTS = ('hot', 'new', 'top')
 SENTIMENTS = ('bullish', 'bearish', 'neutral')
 MAX_FILES = 10
@@ -57,6 +58,11 @@ def wall_text(value):
         lambda m: f'<a href="{m.group(0)}" target="_blank" rel="noopener nofollow ugc">{m.group(0)}</a>', text))
 
 
+@main_bp.app_template_filter('display_name')
+def display_name_filter(user):
+    return display_name(user)
+
+
 @main_bp.app_template_filter('file_size')
 def file_size(n):
     if n < 1024:
@@ -73,7 +79,7 @@ def ago(value):
         return ''
     seconds = max(0, (datetime.utcnow() - value).total_seconds())
     if seconds < 60:
-        return 'now'
+        return '<1 min'
     if seconds < 3600:
         return f'{int(seconds // 60)} min'
     if seconds < 86400:
@@ -121,13 +127,16 @@ def hot_rank(score, comments, created_at, now):
 def build_rows(ideas):
     ids = [i.id for i in ideas]
     s, c, f, mine = scores(ids), counts(IdeaComment, ids), counts(IdeaAttachment, ids), my_votes(ids)
-    files = {}
+    files, recent = {}, {}
     if ids:
         for a in IdeaAttachment.query.filter(IdeaAttachment.idea_id.in_(ids)).order_by(IdeaAttachment.created_at):
             files.setdefault(a.idea_id, []).append(a)
+        # The list shows the newest few comments under each idea, like voting does.
+        for cm in IdeaComment.query.filter(IdeaComment.idea_id.in_(ids)).order_by(IdeaComment.created_at):
+            recent.setdefault(cm.idea_id, []).append(cm)
     return [dict(idea=i, score=(i.likes_count or 0) + s.get(i.id, 0), comments=c.get(i.id, 0),
                  file_count=f.get(i.id, 0), files=files.get(i.id, []), mine=mine.get(i.id, 0),
-                 author=display_name(i.author)) for i in ideas]
+                 recent=recent.get(i.id, [])[-LIST_COMMENTS:], author=display_name(i.author)) for i in ideas]
 
 
 def back(default):
@@ -206,7 +215,7 @@ def wall_idea(idea_id):
     comments = idea.comments.order_by(IdeaComment.created_at).all()
     return render_template('main/wall_idea.html', row=row, idea=idea, comments=comments,
                            can_moderate=can_moderate(idea), storage_ready=storage.configured(),
-                           accept=ACCEPT, max_files=MAX_FILES, display_name=display_name)
+                           accept=ACCEPT, max_files=MAX_FILES)
 
 
 # ---------------------------------------------------------------- ideas
@@ -320,11 +329,17 @@ def add_comment(idea_id):
     content = request.form.get('content', '').strip()
     ok, content, error = InputValidator.validate_length('comment', content)
     if not content or not ok:
+        if wants_json():
+            return jsonify(success=False, error=error or 'empty'), 400
         flash(error or 'A comment cannot be empty.', 'danger')
     else:
         comment = IdeaComment(idea_id=idea.id, author_id=current_user.id, content=content)
         db.session.add(comment)
         db.session.commit()
+        if wants_json():
+            html = render_template('main/_wall_comment.html', c=comment, op_id=idea.author_id,
+                                   compact=request.form.get('compact') == '1', next=request.form.get('next', ''))
+            return jsonify(success=True, html=html, count=idea.comments.count())
         return back(url_for('main.wall_idea', idea_id=idea.id, _anchor=f'comment-{comment.id}'))
     return back(url_for('main.wall_idea', idea_id=idea.id, _anchor='comments'))
 

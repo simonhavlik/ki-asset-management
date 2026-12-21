@@ -1,8 +1,8 @@
 {#- Shared pieces of the ideas wall list and thread pages. -#}
 
-{% macro vote(row, next) -%}
+{% macro vote(row, next, pill=False) -%}
 {% set i = row.idea %}
-<div class="wf-vote" data-vote="{{ i.id }}">
+<div class="wf-vote{{ ' is-pill' if pill else '' }}" data-vote="{{ i.id }}">
   {% if current_user.is_authenticated %}
   <form method="post" action="{{ url_for('main.vote_idea', idea_id=i.id) }}" data-vote-form>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -34,7 +34,7 @@
   {% if i.ticker %}<span class="wf-ticker">{{ i.ticker }}</span>{% endif %}
   <span class="wf-author">{{ row.author }}</span>
   <time datetime="{{ i.created_at.isoformat() if i.created_at else '' }}Z" title="{{ local_time(i.created_at) if i.created_at else '' }}">{{ i.created_at|ago }}</time>
-  <a class="wf-count" href="{{ url_for('main.wall_idea', idea_id=i.id) }}#comments" title="Comments" data-i18n-title="wall.comments"><i class="bi bi-chat" aria-hidden="true"></i> {{ row.comments }}</a>
+  <a class="wf-count" href="{{ url_for('main.wall_idea', idea_id=i.id) }}#comments" title="Comments" data-i18n-title="wall.comments"><i class="bi bi-chat" aria-hidden="true"></i> <span data-comment-count>{{ row.comments }}</span></a>
   {% if row.file_count %}<a class="wf-count" href="{{ url_for('main.wall_idea', idea_id=i.id) }}#files" title="Files" data-i18n-title="wall.files"><i class="bi bi-paperclip" aria-hidden="true"></i> {{ row.file_count }}</a>{% endif %}
 </div>
 {%- endmacro %}
@@ -54,4 +54,28 @@
 
 {% macro file_help(max_files) -%}
 <small class="wf-help" data-i18n="wall.file_help">HTML pages, PDF, images, Office files, CSV, TXT, Markdown or JSON. Up to 20 MB each, 10 files per idea. Only signed-in members can open them.</small>
+{%- endmacro %}
+
+{% macro inline_comments(row, next) -%}
+{#- Newest comments plus a one-line reply box, right in the list (like voting). -#}
+{% set i = row.idea %}
+<div class="wf-inline" data-thread="{{ i.id }}">
+  {% if row.comments > row.recent|length %}
+  <a class="wf-older" href="{{ url_for('main.wall_idea', idea_id=i.id) }}#comments"><span data-i18n="wall.all_comments">All comments</span> ({{ row.comments }})</a>
+  {% endif %}
+  <ul class="wf-clist" data-comment-list>
+    {% for c in row.recent %}{% with c=c, op_id=i.author_id, compact=True, next=next %}{% include 'main/_wall_comment.html' %}{% endwith %}{% endfor %}
+  </ul>
+  {% if current_user.is_authenticated %}
+  <form class="wf-quick" method="post" action="{{ url_for('main.add_comment', idea_id=i.id) }}" data-comment-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <input type="hidden" name="compact" value="1">
+    <input type="text" name="content" maxlength="2000" required autocomplete="off" enterkeyhint="send"
+           placeholder="Add a comment..." aria-label="Add a comment" data-i18n-placeholder="wall.ph_add_a_comment" data-i18n-aria-label="wall.ph_add_a_comment">
+    <button type="submit" title="Send" aria-label="Send" data-i18n-title="wall.post" data-i18n-aria-label="wall.post"><i class="bi bi-send" aria-hidden="true"></i></button>
+  </form>
+  <span class="wf-c-error" role="alert" data-i18n="wall.comment_failed" hidden>The comment could not be saved. Try again.</span>
+  {% endif %}
+</div>
 {%- endmacro %}

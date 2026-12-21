@@ -2,7 +2,7 @@
 {% import 'main/_wall_macros.html' as w with context %}
 
 {% block title %}Ideas Wall – KI Asset Management{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wall.css', v='20261221b') }}">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wall.css', v='20261222a') }}">{% endblock %}
 
 {% macro wall_url(sort_=None, sentiment_='keep', page_=None) -%}
 {%- set s = sentiment if sentiment_ == 'keep' else sentiment_ -%}
@@ -88,6 +88,7 @@
           {% if row.files|length > 4 %}<li class="wf-more">+{{ row.files|length - 4 }}</li>{% endif %}
         </ul>
         {% endif %}
+        {{ w.inline_comments(row, wall_url(page_=page if page > 1 else None) ~ '#idea-' ~ i.id) }}
       </div>
     </article>
     {% else %}
@@ -115,5 +116,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/wall.js', v='20261221b') }}"></script>
+<script src="{{ url_for('static', filename='js/wall.js', v='20261222a') }}"></script>
 {% endblock %}
