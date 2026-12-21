@@ -18,6 +18,11 @@ TYPES = {
     '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 }
+# The ideas wall also takes web pages and notes. HTML is only ever shown
+# inside a sandboxed frame (see main.wall_attachment_view), never as the app.
+WALL_TYPES = {**TYPES, '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+              '.md': 'text/markdown; charset=utf-8', '.json': 'application/json'}
+TEXT_TYPES = ('.txt', '.csv', '.html', '.htm', '.md', '.json')
 KEYS = ('KIAM_R2_ENDPOINT','KIAM_R2_ACCESS_KEY_ID','KIAM_R2_SECRET_ACCESS_KEY','KIAM_R2_BUCKET')
 
 
@@ -42,12 +47,13 @@ def client():
                                       request_checksum_calculation='when_required', response_checksum_validation='when_required'))
 
 
-def validate_upload(file):
+def validate_upload(file, types=None):
+    types=types or TYPES
     # Keep Czech filenames, strip both Unix and Windows path components.
     name=(file.filename or '').replace('\\','/').rsplit('/',1)[-1]
     name=''.join(c for c in name if c.isprintable()).strip()
     extension=PurePath(name).suffix.lower()
-    if not name or len(name)>200 or extension not in TYPES:
+    if not name or len(name)>200 or extension not in types:
         raise ValueError('attachment_type')
     stream=file.stream;stream.seek(0);head=stream.read(1024);stream.seek(0)
     if extension=='.pdf' and not head.startswith(b'%PDF-'): raise ValueError('attachment_type')
@@ -55,7 +61,7 @@ def validate_upload(file):
     if extension in ('.jpg','.jpeg') and not head.startswith(b'\xff\xd8\xff'): raise ValueError('attachment_type')
     if extension=='.gif' and head[:6] not in (b'GIF87a',b'GIF89a'): raise ValueError('attachment_type')
     if extension=='.webp' and not (head[:4]==b'RIFF' and head[8:12]==b'WEBP'): raise ValueError('attachment_type')
-    size=0;digest=hashlib.sha256();decoder=codecs.getincrementaldecoder('utf-8-sig')() if extension in ('.txt','.csv') else None
+    size=0;digest=hashlib.sha256();decoder=codecs.getincrementaldecoder('utf-8-sig')() if extension in TEXT_TYPES else None
     while True:
         part=stream.read(1024*1024)
         if not part:break
@@ -84,11 +90,11 @@ def validate_upload(file):
                 if any('vbaproject' in n.lower() for n in names):raise ValueError('attachment_type')
         except (zipfile.BadZipFile,OSError):raise ValueError('attachment_type') from None
         finally:stream.seek(0)
-    return dict(filename=name,content_type=TYPES[extension],size_bytes=size,sha256=digest.hexdigest(),extension=extension)
+    return dict(filename=name,content_type=types[extension],size_bytes=size,sha256=digest.hexdigest(),extension=extension)
 
 
-def upload(file, metadata, proposal_id):
-    key=f'purchase-recommendations/{proposal_id}/{uuid.uuid4().hex}{metadata["extension"]}'
+def upload(file, metadata, proposal_id, folder='purchase-recommendations'):
+    key=f'{folder}/{proposal_id}/{uuid.uuid4().hex}{metadata["extension"]}'
     file.stream.seek(0)
     client().put_object(Bucket=setting('KIAM_R2_BUCKET'),Key=key,Body=file.stream,
                         ContentLength=metadata['size_bytes'],ContentType=metadata['content_type'],
@@ -100,8 +106,14 @@ def delete_uploaded(key):
     client().delete_object(Bucket=setting('KIAM_R2_BUCKET'),Key=key)
 
 
-def download_url(attachment):
-    disposition="attachment; filename*=UTF-8''"+quote(attachment.filename,safe='')
+def read(key, limit=MAX_FILE_BYTES):
+    body=client().get_object(Bucket=setting('KIAM_R2_BUCKET'),Key=key)['Body']
+    try:return body.read(limit+1)[:limit]
+    finally:body.close()
+
+
+def download_url(attachment, inline=False):
+    disposition=("inline" if inline else "attachment")+"; filename*=UTF-8''"+quote(attachment.filename,safe='')
     return client().generate_presigned_url('get_object',Params={
         'Bucket':setting('KIAM_R2_BUCKET'),'Key':attachment.object_key,
         'ResponseContentDisposition':disposition,'ResponseContentType':attachment.content_type},ExpiresIn=60)

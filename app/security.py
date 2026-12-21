@@ -47,7 +47,9 @@ class SecurityHeaders:
             "base-uri 'self'; "
             "form-action 'self';"
         )
-        response.headers['Content-Security-Policy'] = csp
+        # A route may set a stricter policy of its own (the wall's sandboxed
+        # file viewer does); never overwrite it with the site-wide one.
+        response.headers.setdefault('Content-Security-Policy', csp)
         
         # Prevent MIME type sniffing
         response.headers['X-Content-Type-Options'] = 'nosniff'

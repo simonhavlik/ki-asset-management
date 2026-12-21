@@ -1,0 +1,57 @@
+{#- Shared pieces of the ideas wall list and thread pages. -#}
+
+{% macro vote(row, next) -%}
+{% set i = row.idea %}
+<div class="wf-vote" data-vote="{{ i.id }}">
+  {% if current_user.is_authenticated %}
+  <form method="post" action="{{ url_for('main.vote_idea', idea_id=i.id) }}" data-vote-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button type="submit" name="value" value="up" class="wf-up{{ ' is-on' if row.mine == 1 else '' }}"
+            aria-pressed="{{ 'true' if row.mine == 1 else 'false' }}" title="Vote up" aria-label="Vote up"
+            data-i18n-title="wall.vote_up" data-i18n-aria-label="wall.vote_up"><i class="bi bi-caret-up-fill" aria-hidden="true"></i></button>
+    <strong class="wf-score" data-score aria-live="polite">{{ row.score }}</strong>
+    <button type="submit" name="value" value="down" class="wf-down{{ ' is-on' if row.mine == -1 else '' }}"
+            aria-pressed="{{ 'true' if row.mine == -1 else 'false' }}" title="Vote down" aria-label="Vote down"
+            data-i18n-title="wall.vote_down" data-i18n-aria-label="wall.vote_down"><i class="bi bi-caret-down-fill" aria-hidden="true"></i></button>
+  </form>
+  {% else %}
+  <a class="wf-up" href="{{ url_for('auth.login', next=next) }}" title="Log in to vote" data-i18n-title="wall.login_to_vote"><i class="bi bi-caret-up-fill" aria-hidden="true"></i></a>
+  <strong class="wf-score">{{ row.score }}</strong>
+  <a class="wf-down" href="{{ url_for('auth.login', next=next) }}" title="Log in to vote" data-i18n-title="wall.login_to_vote"><i class="bi bi-caret-down-fill" aria-hidden="true"></i></a>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro sentiment(value) -%}
+<span class="wf-sentiment {{ value }}" data-i18n="wall.{{ value }}">{{ value|capitalize }}</span>
+{%- endmacro %}
+
+{% macro meta(row) -%}
+{% set i = row.idea %}
+<div class="wf-meta">
+  {{ sentiment(i.sentiment or 'neutral') }}
+  {% if i.ticker %}<span class="wf-ticker">{{ i.ticker }}</span>{% endif %}
+  <span class="wf-author">{{ row.author }}</span>
+  <time datetime="{{ i.created_at.isoformat() if i.created_at else '' }}Z" title="{{ local_time(i.created_at) if i.created_at else '' }}">{{ i.created_at|ago }}</time>
+  <a class="wf-count" href="{{ url_for('main.wall_idea', idea_id=i.id) }}#comments" title="Comments" data-i18n-title="wall.comments"><i class="bi bi-chat" aria-hidden="true"></i> {{ row.comments }}</a>
+  {% if row.file_count %}<a class="wf-count" href="{{ url_for('main.wall_idea', idea_id=i.id) }}#files" title="Files" data-i18n-title="wall.files"><i class="bi bi-paperclip" aria-hidden="true"></i> {{ row.file_count }}</a>{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro file_icon(f) -%}
+{%- if f.is_html -%}bi-filetype-html{%- elif f.is_image -%}bi-file-image{%- elif f.filename.lower().endswith('.pdf') -%}bi-file-pdf{%- elif f.filename.lower().endswith(('.xlsx','.csv')) -%}bi-file-spreadsheet{%- elif f.filename.lower().endswith('.pptx') -%}bi-file-slides{%- elif f.filename.lower().endswith('.docx') -%}bi-file-word{%- else -%}bi-file-text{%- endif -%}
+{%- endmacro %}
+
+{% macro sentiment_picker(prefix, current='bullish') -%}
+<div class="wf-segment" role="radiogroup">
+  {% for s in ('bullish', 'neutral', 'bearish') %}
+  <input type="radio" name="sentiment" id="{{ prefix }}-{{ s }}" value="{{ s }}" {{ 'checked' if current == s else '' }}>
+  <label for="{{ prefix }}-{{ s }}" class="{{ s }}" data-i18n="wall.{{ s }}">{{ s|capitalize }}</label>
+  {% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro file_help(max_files) -%}
+<small class="wf-help" data-i18n="wall.file_help">HTML pages, PDF, images, Office files, CSV, TXT, Markdown or JSON. Up to 20 MB each, 10 files per idea. Only signed-in members can open them.</small>
+{%- endmacro %}

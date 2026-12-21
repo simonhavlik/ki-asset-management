@@ -280,11 +280,16 @@ class Idea(db.Model):
     author_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    # Anonymous thumbs-up clicks from before per-member voting. Kept as a
+    # baseline so old ideas keep their standing; new votes live in IdeaVote.
     likes_count = db.Column(db.Integer, default=0)
-    
+
     # Relationships
     author = db.relationship('User', backref='ideas')
     comments = db.relationship('IdeaComment', backref='idea', lazy='dynamic', cascade='all, delete-orphan')
+    votes = db.relationship('IdeaVote', backref='idea', lazy='dynamic', cascade='all, delete-orphan')
+    attachments = db.relationship('IdeaAttachment', backref='idea', lazy='dynamic', cascade='all, delete-orphan',
+                                  order_by='IdeaAttachment.created_at')
     
     @property
     def author_name(self):
@@ -316,6 +321,41 @@ class IdeaComment(db.Model):
     
     def __repr__(self):
         return f'<IdeaComment {self.id}>'
+
+
+class IdeaVote(db.Model):
+    """One member's up (+1) or down (-1) vote on a wall idea."""
+    __tablename__ = 'idea_votes'
+    id = db.Column(db.Integer, primary_key=True)
+    idea_id = db.Column(db.Integer, db.ForeignKey('ideas.id'), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    value = db.Column(db.SmallInteger, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint('idea_id', 'user_id', name='uq_idea_vote_user'),)
+
+
+class IdeaAttachment(db.Model):
+    """Metadata only. The file itself lives in private Cloudflare R2."""
+    __tablename__ = 'idea_attachments'
+    id = db.Column(db.Integer, primary_key=True)
+    idea_id = db.Column(db.Integer, db.ForeignKey('ideas.id'), nullable=False, index=True)
+    uploaded_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    filename = db.Column(db.String(255), nullable=False)
+    object_key = db.Column(db.String(255), nullable=False, unique=True)
+    content_type = db.Column(db.String(150), nullable=False)
+    size_bytes = db.Column(db.Integer, nullable=False)
+    sha256 = db.Column(db.String(64), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    uploader = db.relationship('User')
+    __table_args__ = (db.UniqueConstraint('idea_id', 'sha256', name='uq_idea_attachment_digest'),)
+
+    @property
+    def is_html(self):
+        return self.content_type.startswith('text/html')
+
+    @property
+    def is_image(self):
+        return self.content_type.startswith('image/')
 
 class CompanySectorCache(db.Model):
     """Cached sector information for companies to avoid repeated API calls."""

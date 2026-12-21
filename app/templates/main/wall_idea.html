@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% import 'main/_wall_macros.html' as w with context %}
+
+{% block title %}{{ idea.title }} – Ideas Wall – KI Asset Management{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wall.css', v='20261221b') }}">{% endblock %}
+
+{% block content %}
+{% set here = url_for('main.wall_idea', idea_id=idea.id) %}
+<div class="container wall-page wf-page wf-thread">
+
+  <a class="wf-back" href="{{ url_for('main.wall') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> <span data-i18n="wall.back">Ideas wall</span></a>
+
+  <article class="wf-post" id="idea-{{ idea.id }}">
+    {{ w.vote(row, here) }}
+    <div class="wf-main">
+      <h1 class="wf-title">{{ idea.title }}</h1>
+      {{ w.meta(row) }}
+      <div class="wf-body">{{ idea.content|wall_text }}</div>
+      {% if idea.updated_at and idea.created_at and (idea.updated_at - idea.created_at).total_seconds() > 120 %}
+      <p class="wf-edited"><span data-i18n="wall.edited">Edited</span> {{ local_time(idea.updated_at) }}</p>
+      {% endif %}
+
+      {% if can_moderate %}
+      <div class="wf-owner">
+        <details class="wf-edit">
+          <summary><i class="bi bi-pencil" aria-hidden="true"></i> <span data-i18n="wall.edit_plain">Edit</span></summary>
+          <form method="post" action="{{ url_for('main.edit_idea', idea_id=idea.id) }}" class="wf-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="wf-field wf-wide"><span data-i18n="wall.field_title">Title</span>
+              <input type="text" name="title" maxlength="200" value="{{ idea.title }}" required></label>
+            <label class="wf-field"><span data-i18n="wall.stock_ticker_optional">Stock Ticker (optional)</span>
+              <input type="text" name="ticker" maxlength="20" value="{{ idea.ticker or '' }}"></label>
+            <div class="wf-field"><span data-i18n="wall.sentiment_plain">Sentiment</span>{{ w.sentiment_picker('edit', idea.sentiment or 'neutral') }}</div>
+            <label class="wf-field wf-wide"><span data-i18n="wall.your_analysis">Your Analysis</span>
+              <textarea name="content" rows="8" maxlength="10000" required>{{ idea.content }}</textarea></label>
+            <div class="wf-wide"><button type="submit" class="btn btn-success btn-sm" data-i18n="wall.save_changes">Save Changes</button></div>
+          </form>
+        </details>
+        <form method="post" action="{{ url_for('main.delete_idea', idea_id=idea.id) }}" data-confirm-key="wall.confirm_delete_idea" data-confirm-text="Delete this idea with its votes, comments and files? This cannot be undone.">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="wf-link-danger"><i class="bi bi-trash" aria-hidden="true"></i> <span data-i18n="wall.delete_idea">Delete idea</span></button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </article>
+
+  {% set files = row.files %}
+  {% if files or can_moderate %}
+  <section class="wf-section" id="files">
+    <h2><span data-i18n="wall.files">Files</span> <small>{{ files|length }}</small></h2>
+    {% if files %}
+    <ul class="wf-files">
+      {% for f in files %}
+      <li id="file-{{ f.id }}">
+        <div class="wf-file-row">
+          <i class="bi {{ w.file_icon(f) }} wf-file-icon" aria-hidden="true"></i>
+          <span class="wf-file-name">{{ f.filename }}</span>
+          <span class="wf-file-size">{{ f.size_bytes|file_size }}</span>
+          {% if current_user.is_authenticated %}
+          <span class="wf-file-actions">
+            {% if f.is_html %}<button type="button" data-preview="{{ f.id }}" aria-expanded="false"><i class="bi bi-eye" aria-hidden="true"></i> <span data-i18n="wall.preview">Preview</span></button>{% endif %}
+            <a href="{{ url_for('main.view_attachment', attachment_id=f.id) }}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> <span data-i18n="wall.open">Open</span></a>
+            <a href="{{ url_for('main.download_attachment', attachment_id=f.id) }}"><i class="bi bi-download" aria-hidden="true"></i> <span data-i18n="wall.download">Download</span></a>
+            {% if f.uploaded_by == current_user.id or can_moderate %}
+            <form method="post" action="{{ url_for('main.delete_attachment', attachment_id=f.id) }}" data-confirm-key="wall.confirm_remove_file" data-confirm-text="Remove this file? This cannot be undone.">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="wf-link-danger" title="Remove file" aria-label="Remove file" data-i18n-title="wall.remove_file" data-i18n-aria-label="wall.remove_file"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+            </form>
+            {% endif %}
+          </span>
+          {% endif %}
+        </div>
+        {% if current_user.is_authenticated and f.is_image %}
+        <a class="wf-image" href="{{ url_for('main.view_attachment', attachment_id=f.id) }}" target="_blank" rel="noopener"><img src="{{ url_for('main.view_attachment', attachment_id=f.id) }}" alt="{{ f.filename }}" loading="lazy"></a>
+        {% endif %}
+        {% if current_user.is_authenticated and f.is_html %}
+        <div class="wf-preview" id="preview-{{ f.id }}" hidden>
+          <iframe data-src="{{ url_for('main.view_attachment', attachment_id=f.id) }}" title="{{ f.filename }}"
+                  referrerpolicy="no-referrer"></iframe>
+          {#- No sandbox attribute on purpose: the response carries a CSP sandbox
+              header (opaque origin, no cookies), and some in-app browsers refuse
+              to load frames that have the attribute at all. -#}
+        </div>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% if not current_user.is_authenticated %}
+    <p class="wf-help"><a href="{{ url_for('auth.login', next=here) }}" data-i18n="wall.login_for_files">Log in to open the files.</a></p>
+    {% endif %}
+    {% endif %}
+
+    {% if can_moderate %}
+    {% if storage_ready %}
+    <form class="wf-attach" method="post" action="{{ url_for('main.add_attachments', idea_id=idea.id) }}" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="file" name="files" multiple accept="{{ accept }}" required aria-label="Choose files">
+      <button type="submit" class="btn btn-outline-success btn-sm" data-i18n="wall.attach">Attach</button>
+      {{ w.file_help(max_files) }}
+    </form>
+    {% else %}
+    <p class="wf-help" data-i18n="wall.storage_off_files">File storage is not available right now.</p>
+    {% endif %}
+    {% endif %}
+  </section>
+  {% endif %}
+
+  <section class="wf-section" id="comments">
+    <h2><span data-i18n="wall.discussion">Discussion</span> <small>{{ comments|length }}</small></h2>
+    {% if comments %}
+    <ol class="wf-comments">
+      {% for c in comments %}
+      <li id="comment-{{ c.id }}">
+        <span class="wf-avatar" aria-hidden="true">{{ display_name(c.author)[0]|upper }}</span>
+        <div>
+          <div class="wf-comment-head">
+            <strong>{{ display_name(c.author) }}</strong>
+            {% if c.author_id == idea.author_id %}<span class="wf-op" data-i18n="wall.op">author</span>{% endif %}
+            <time datetime="{{ c.created_at.isoformat() }}Z" title="{{ local_time(c.created_at) }}">{{ c.created_at|ago }}</time>
+            {% if current_user.is_authenticated and (c.author_id == current_user.id or current_user.is_admin) %}
+            <form method="post" action="{{ url_for('main.delete_comment', comment_id=c.id) }}" data-confirm-key="wall.confirm_delete_comment" data-confirm-text="Delete this comment?">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="next" value="{{ here }}#comments">
+              <button type="submit" class="wf-link-danger" title="Delete comment" aria-label="Delete comment" data-i18n-title="wall.delete_comment" data-i18n-aria-label="wall.delete_comment"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+            </form>
+            {% endif %}
+          </div>
+          <div class="wf-comment-text">{{ c.content|wall_text }}</div>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="wf-help" data-i18n="wall.no_comments">No comments yet. Start the discussion.</p>
+    {% endif %}
+
+    {% if current_user.is_authenticated %}
+    <form class="wf-reply" method="post" action="{{ url_for('main.add_comment', idea_id=idea.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="">
+      <textarea name="content" rows="3" maxlength="2000" required data-i18n-placeholder="wall.ph_add_a_comment" placeholder="Add a comment..." aria-label="Add a comment"></textarea>
+      <button type="submit" class="btn btn-success btn-sm" data-i18n="wall.post">Post</button>
+    </form>
+    {% else %}
+    <p class="wf-help"><a href="{{ url_for('auth.login', next=here) }}" data-i18n="wall.login_to_comment">Log in to join the discussion.</a></p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/wall.js', v='20261221b') }}"></script>
+{% endblock %}
