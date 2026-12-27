@@ -115,10 +115,12 @@ def refresh_prices_status():
 @require_api_key
 def notion_import():
     """Run the daily Notion import now and return its stats (synchronous)."""
+    from ..utils.llm_provider import background_work
     from ..utils.notion_import import run_notion_import
     started = _now()
     with _app().app_context():
-        stats = run_notion_import()
+        with background_work():
+            stats = run_notion_import()
     ok = bool(stats.get('success'))
     logger.info('/api/notion-import: ok=%s %s', ok, {
         k: stats.get(k) for k in ('created', 'updated', 'skipped', 'blank', 'unchanged', 'total')
@@ -132,9 +134,11 @@ def notion_import():
 def _run_recalc():
     from ..models import RecalculationLog
     from ..scheduler import refresh_all_cached_data
+    from ..utils.llm_provider import background_work
     with _app().app_context():
         try:
-            refresh_all_cached_data(run_type='api')
+            with background_work():
+                refresh_all_cached_data(run_type='api')
             row = RecalculationLog.query.order_by(RecalculationLog.id.desc()).first()
             _recalc['last'] = {
                 'finished_at': _now(), 'ok': (row.status == 'completed') if row else None,
