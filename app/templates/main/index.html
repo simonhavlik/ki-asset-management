@@ -615,6 +615,72 @@
                 </div>
             </div>
         </div>
+
+        {% if regional_alpha and regional_alpha.regions %}
+        <!-- Regional Research Edge vs. Benchmarks -->
+        <div class="row g-4 mt-2">
+            <div class="col-12 reveal">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-body p-4">
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                            <div>
+                                <h5 class="mb-1" style="color: var(--primary-green);" data-i18n-html="strategy.regional_alpha_title">
+                                    <i class="bi bi-globe-europe-africa"></i> Regional Research Edge
+                                </h5>
+                                <p class="text-muted small mb-0" data-i18n="strategy.regional_alpha_sub">
+                                    Approved ideas versus matched regional indices over identical holding periods
+                                </p>
+                            </div>
+                            <div class="text-end">
+                                <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1" data-i18n="strategy.regional_alpha_badge">
+                                    Matched-window comparison
+                                </span>
+                            </div>
+                        </div>
+                        <div class="row g-4 align-items-center">
+                            <div class="col-lg-7">
+                                <div style="height: 235px;">
+                                    <canvas id="regionalAlphaChart"></canvas>
+                                </div>
+                            </div>
+                            <div class="col-lg-5">
+                                <div class="table-responsive">
+                                    <table class="table table-sm align-middle mb-0">
+                                        <thead>
+                                            <tr class="text-muted small">
+                                                <th data-i18n="strategy.col_region">Region</th>
+                                                <th class="text-center" data-i18n="strategy.col_index">Index</th>
+                                                <th class="text-end" data-i18n="strategy.col_alpha">Alpha</th>
+                                                <th class="text-end" data-i18n="strategy.col_beat">Beat</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for reg in regional_alpha.regions %}
+                                            <tr>
+                                                <td class="fw-medium">
+                                                    {% if reg.key == 'em_cee' %}<span data-i18n="strategy.region_em_cee">EM / CEE</span>
+                                                    {% elif reg.key == 'europe_global' %}<span data-i18n="strategy.region_europe_global">Europe &amp; Global</span>
+                                                    {% else %}<span data-i18n="strategy.region_us">US</span>{% endif %}
+                                                    <span class="text-muted small">({{ reg.count }})</span>
+                                                </td>
+                                                <td class="text-center text-muted small">{{ reg.benchmark }}</td>
+                                                <td class="text-end fw-semibold text-success">+{{ "%.1f"|format(reg.alpha) }} pp</td>
+                                                <td class="text-end text-muted">{{ "%.0f"|format(reg.beat_rate) }}%</td>
+                                            </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <p class="text-muted small mt-3 mb-0" data-i18n="strategy.regional_alpha_note">
+                                    Total-return ETF benchmarks measured from each company's analysis date to the latest price update.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
     </div>
 </section>
 
@@ -885,39 +951,21 @@
             <!-- Top Sectors -->
             <div class="col-lg-5 reveal reveal-delay-2">
                 <div class="card border-0 shadow-sm h-100">
-                    <div class="card-body p-4">
+                    <div class="card-body p-4 d-flex flex-column">
                         <div class="d-flex align-items-center justify-content-between mb-3">
                             <div>
                                 <h5 class="mb-1" style="color: var(--primary-green);" data-i18n-html="home.top_sectors"><i class="bi bi-trophy"></i> Top Sectors</h5>
                                 <p class="text-muted small mb-0" data-i18n="home.best_performing_sectors_by_average_return">Best performing sectors by average return</p>
                             </div>
-                            <span class="badge bg-success">Across all analyses</span>
+                            <span class="badge bg-success" data-i18n="home.approved_badge">Approved ideas</span>
                         </div>
                         {% if top_sectors and top_sectors.rows %}
-                        <div class="table-responsive">
-                            <table class="table table-sm table-hover mb-0">
-                                <thead>
-                                    <tr>
-                                        <th data-i18n="polish.sector">Sector</th>
-                                        <th class="text-center">#</th>
-                                        <th class="text-end" data-i18n="polish.return">Return</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for row in top_sectors.rows[:5] %}
-                                    <tr>
-                                        <td class="text-truncate" style="max-width: 150px;" title="{{ row.sector }}">{{ row.sector }}</td>
-                                        <td class="text-center">{{ row.count }}</td>
-                                        <td class="text-end">
-                                            <span class="{% if (row.avg_return or 0) > 0 %}text-success{% else %}text-danger{% endif %}">
-                                                {% if (row.avg_return or 0) > 0 %}+{% endif %}{{ "%.1f"|format(row.avg_return) }}%
-                                            </span>
-                                        </td>
-                                    </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
+                        <div style="height: 245px;" class="flex-grow-1">
+                            <canvas id="topSectorsChart"></canvas>
                         </div>
+                        <p class="text-muted small mt-2 mb-0" data-i18n="home.top_sectors_note">
+                            GICS sectors with at least two approved analyses and positive average return.
+                        </p>
                         {% else %}
                         <div class="d-flex align-items-center justify-content-center h-75 text-muted" data-i18n-html="home.sector_data_loading">
                             <i class="bi bi-pie-chart me-2"></i> Sector data loading...
@@ -954,6 +1002,41 @@
                  sizes="(max-width: 767px) 100vw, 44vw" width="1280" height="853" loading="lazy" decoding="async"
                  alt="Investment team" data-i18n-alt="team.community_photo">
         </div>
+
+        {% if halfyear_momentum and halfyear_momentum.labels %}
+        <!-- Half-Year Research Momentum & Active Analysts -->
+        <div class="card border-0 shadow-sm mb-5 reveal">
+            <div class="card-body p-4">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+                    <div>
+                        <h5 class="mb-1" style="color: var(--primary-green);" data-i18n-html="team.momentum_title">
+                            <i class="bi bi-people-fill"></i> Semiannual Research Momentum
+                        </h5>
+                        <p class="text-muted small mb-0" data-i18n="team.momentum_sub">
+                            Stock analyses, position updates and active analysts in each half-year
+                        </p>
+                    </div>
+                    <div class="d-flex align-items-center gap-4">
+                        <div class="text-end">
+                            <div class="h4 mb-0" style="color: var(--primary-green);">{{ halfyear_momentum.summary.latest_analysts }}</div>
+                            <small class="text-muted">
+                                <span data-i18n="team.momentum_analysts_latest">Active analysts</span> ({{ halfyear_momentum.summary.latest_period }})
+                            </small>
+                        </div>
+                        <div class="text-end">
+                            <div class="h4 mb-0" style="color: #0b4b2e;">{{ halfyear_momentum.summary.latest_outputs }}</div>
+                            <small class="text-muted">
+                                <span data-i18n="team.momentum_outputs_latest">Research outputs</span> ({{ halfyear_momentum.summary.latest_period }})
+                            </small>
+                        </div>
+                    </div>
+                </div>
+                <div style="height: 255px;">
+                    <canvas id="momentumChart"></canvas>
+                </div>
+            </div>
+        </div>
+        {% endif %}
 
         <div class="team-grid">
             <!-- Adam Kolomazník -->
@@ -1873,6 +1956,314 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             }
         }
+    });
+});
+</script>
+{% endif %}
+
+{% if regional_alpha and regional_alpha.regions %}
+<!-- Regional Research Edge Chart -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const el = document.getElementById('regionalAlphaChart');
+    if (!el || typeof Chart === 'undefined') return;
+    const regions = {{ regional_alpha.regions|tojson|safe }};
+
+    function t(key, fallback) {
+        const lang = (window.LANG && window.LANG.current) || 'en';
+        const dict = (window.I18N && window.I18N[lang]) || {};
+        return dict[key] !== undefined ? dict[key] : fallback;
+    }
+
+    function regionLabels() {
+        return regions.map(function(r) {
+            const fallback = r.key === 'em_cee' ? 'EM / CEE' : (r.key === 'europe_global' ? 'Europe & Global' : 'US');
+            return t('strategy.region_' + r.key, fallback) + ' (' + r.benchmark + ')';
+        });
+    }
+
+    const chart = new Chart(el.getContext('2d'), {
+        type: 'bar',
+        data: {
+            labels: regionLabels(),
+            datasets: [
+                {
+                    label: t('strategy.chart_kiam', 'KI AM Approved'),
+                    data: regions.map(function(r) { return r.avg_return; }),
+                    backgroundColor: '#147a4a',
+                    borderRadius: 5,
+                    barPercentage: 0.72,
+                    categoryPercentage: 0.68
+                },
+                {
+                    label: t('strategy.chart_benchmark', 'Matched Benchmark'),
+                    data: regions.map(function(r) { return r.avg_benchmark; }),
+                    backgroundColor: '#9aa5b1',
+                    borderRadius: 5,
+                    barPercentage: 0.72,
+                    categoryPercentage: 0.68
+                }
+            ]
+        },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: {
+                    display: true,
+                    position: 'top',
+                    align: 'end',
+                    labels: {
+                        usePointStyle: true,
+                        boxWidth: 8,
+                        padding: 14,
+                        font: { size: 11 },
+                        color: '#6b7682'
+                    }
+                },
+                tooltip: {
+                    backgroundColor: 'rgba(15, 20, 25, 0.95)',
+                    titleColor: '#fff',
+                    bodyColor: '#fff',
+                    borderColor: 'rgba(26, 156, 94, 0.25)',
+                    borderWidth: 1,
+                    padding: 10,
+                    callbacks: {
+                        label: function(context) {
+                            const v = context.raw;
+                            const sign = v > 0 ? '+' : '';
+                            return context.dataset.label + ': ' + sign + v.toFixed(1) + '%';
+                        },
+                        afterBody: function(items) {
+                            if (!items || !items.length) return '';
+                            const r = regions[items[0].dataIndex];
+                            if (!r) return '';
+                            return t('strategy.col_alpha', 'Alpha') + ': +' + r.alpha.toFixed(1) + ' pp · n=' + r.count;
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    grid: { color: 'rgba(0, 0, 0, 0.04)', drawBorder: false },
+                    ticks: {
+                        color: '#6b7682',
+                        font: { size: 10 },
+                        callback: function(value) { return (value > 0 ? '+' : '') + value + '%'; }
+                    }
+                },
+                y: {
+                    grid: { display: false },
+                    ticks: { color: '#1f2933', font: { size: 11, weight: '500' } }
+                }
+            }
+        }
+    });
+
+    window.addEventListener('ki:langchange', function() {
+        chart.data.labels = regionLabels();
+        chart.data.datasets[0].label = t('strategy.chart_kiam', 'KI AM Approved');
+        chart.data.datasets[1].label = t('strategy.chart_benchmark', 'Matched Benchmark');
+        chart.update('none');
+    });
+});
+</script>
+{% endif %}
+
+{% if top_sectors and top_sectors.rows %}
+<!-- Top Sectors Horizontal Bar Chart -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const el = document.getElementById('topSectorsChart');
+    if (!el || typeof Chart === 'undefined') return;
+    const rows = {{ top_sectors.rows[:5]|tojson|safe }};
+    const greens = ['#0b4b2e', '#147a4a', '#1a9c5e', '#48b37e', '#86cfa9'];
+
+    function t(key, fallback) {
+        const lang = (window.LANG && window.LANG.current) || 'en';
+        const dict = (window.I18N && window.I18N[lang]) || {};
+        return dict[key] !== undefined ? dict[key] : fallback;
+    }
+
+    const chart = new Chart(el.getContext('2d'), {
+        type: 'bar',
+        data: {
+            labels: rows.map(function(r) { return r.sector; }),
+            datasets: [{
+                label: t('home.sector_avg_return', 'Avg. return'),
+                data: rows.map(function(r) { return Number((r.avg_return || 0).toFixed(1)); }),
+                backgroundColor: rows.map(function(_, i) { return greens[i % greens.length]; }),
+                borderRadius: 5,
+                barThickness: 22
+            }]
+        },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: 'rgba(15, 20, 25, 0.95)',
+                    titleColor: '#fff',
+                    bodyColor: '#fff',
+                    borderColor: 'rgba(26, 156, 94, 0.25)',
+                    borderWidth: 1,
+                    padding: 10,
+                    callbacks: {
+                        label: function(context) {
+                            const r = rows[context.dataIndex];
+                            const val = context.raw;
+                            let line = (val > 0 ? '+' : '') + val.toFixed(1) + '%';
+                            if (r) {
+                                line += ' · ' + r.count + ' ' + t('home.analyses_unit', 'analyses');
+                                if (typeof r.win_rate === 'number') {
+                                    line += ' · ' + Math.round(r.win_rate) + '% ' + t('home.positive_unit', 'positive');
+                                }
+                            }
+                            return line;
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    beginAtZero: true,
+                    grid: { color: 'rgba(0, 0, 0, 0.04)', drawBorder: false },
+                    ticks: {
+                        color: '#6b7682',
+                        font: { size: 10 },
+                        callback: function(value) { return (value > 0 ? '+' : '') + value + '%'; }
+                    }
+                },
+                y: {
+                    grid: { display: false },
+                    ticks: { color: '#1f2933', font: { size: 11, weight: '500' } }
+                }
+            }
+        }
+    });
+
+    window.addEventListener('ki:langchange', function() {
+        chart.data.datasets[0].label = t('home.sector_avg_return', 'Avg. return');
+        chart.update('none');
+    });
+});
+</script>
+{% endif %}
+
+{% if halfyear_momentum and halfyear_momentum.labels %}
+<!-- Semiannual Research Momentum Chart -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const el = document.getElementById('momentumChart');
+    if (!el || typeof Chart === 'undefined') return;
+    const momentum = {{ halfyear_momentum|tojson|safe }};
+
+    function t(key, fallback) {
+        const lang = (window.LANG && window.LANG.current) || 'en';
+        const dict = (window.I18N && window.I18N[lang]) || {};
+        return dict[key] !== undefined ? dict[key] : fallback;
+    }
+
+    const chart = new Chart(el.getContext('2d'), {
+        type: 'bar',
+        data: {
+            labels: momentum.labels,
+            datasets: [
+                {
+                    type: 'bar',
+                    label: t('team.chart_analyses', 'Stock analyses'),
+                    data: momentum.analyses,
+                    backgroundColor: '#1a9c5e',
+                    borderRadius: 4,
+                    stack: 'outputs',
+                    yAxisID: 'y',
+                    barPercentage: 0.55
+                },
+                {
+                    type: 'bar',
+                    label: t('team.chart_updates', 'Position updates'),
+                    data: momentum.updates,
+                    backgroundColor: '#b5e0cc',
+                    borderRadius: 4,
+                    stack: 'outputs',
+                    yAxisID: 'y',
+                    barPercentage: 0.55
+                },
+                {
+                    type: 'line',
+                    label: t('team.chart_analysts', 'Active analysts'),
+                    data: momentum.active_analysts,
+                    borderColor: '#0b4b2e',
+                    backgroundColor: '#0b4b2e',
+                    pointBackgroundColor: '#b8860b',
+                    pointBorderColor: '#ffffff',
+                    pointBorderWidth: 2,
+                    pointRadius: 4.5,
+                    pointHoverRadius: 6,
+                    borderWidth: 2.5,
+                    tension: 0.3,
+                    yAxisID: 'y1'
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: {
+                    display: true,
+                    position: 'top',
+                    align: 'end',
+                    labels: {
+                        usePointStyle: true,
+                        boxWidth: 8,
+                        padding: 14,
+                        font: { size: 11 },
+                        color: '#6b7682'
+                    }
+                },
+                tooltip: {
+                    backgroundColor: 'rgba(15, 20, 25, 0.95)',
+                    titleColor: '#fff',
+                    bodyColor: '#fff',
+                    borderColor: 'rgba(26, 156, 94, 0.25)',
+                    borderWidth: 1,
+                    padding: 10
+                }
+            },
+            scales: {
+                x: {
+                    stacked: true,
+                    grid: { display: false },
+                    ticks: { color: '#6b7682', font: { size: 11, weight: '500' } }
+                },
+                y: {
+                    stacked: true,
+                    beginAtZero: true,
+                    position: 'left',
+                    grid: { color: 'rgba(0, 0, 0, 0.04)', drawBorder: false },
+                    ticks: { color: '#6b7682', font: { size: 10 }, precision: 0 }
+                },
+                y1: {
+                    beginAtZero: true,
+                    position: 'right',
+                    grid: { drawOnChartArea: false },
+                    ticks: { color: '#0b4b2e', font: { size: 10 }, precision: 0 }
+                }
+            }
+        }
+    });
+
+    window.addEventListener('ki:langchange', function() {
+        chart.data.datasets[0].label = t('team.chart_analyses', 'Stock analyses');
+        chart.data.datasets[1].label = t('team.chart_updates', 'Position updates');
+        chart.data.datasets[2].label = t('team.chart_analysts', 'Active analysts');
+        chart.update('none');
     });
 });
 </script>

@@ -91,16 +91,20 @@ def test_notion_reconcile_prunes_orphans_and_preserves_protected(app):
 
     with app.app_context():
         c1 = Company(name='Keep Co', ticker_symbol='KEEP')
+        c1b = Company(name='Keep Co Two', ticker_symbol='KPTW')
+        c1c = Company(name='Keep Co Three', ticker_symbol='KPTH')
         c2 = Company(name='Removed Co', ticker_symbol='RMVD')
         c3 = Company(name='Purchased Orphan', ticker_symbol='PURC')
-        db.session.add_all([c1, c2, c3])
+        db.session.add_all([c1, c1b, c1c, c2, c3])
         db.session.flush()
 
         a1 = Analysis(company_id=c1.id, analysis_date=date(2026, 11, 2), status='On Watchlist')
+        a1b = Analysis(company_id=c1b.id, analysis_date=date(2026, 11, 3), status='On Watchlist')
+        a1c = Analysis(company_id=c1c.id, analysis_date=date(2026, 11, 4), status='On Watchlist')
         a1_dup = Analysis(company_id=c1.id, analysis_date=date(2026, 11, 2), status='To Be Announced')
         a2 = Analysis(company_id=c2.id, analysis_date=date(2026, 11, 9), status='To Be Announced')
         a3 = Analysis(company_id=c3.id, analysis_date=date(2026, 11, 16), status='Portfolio')
-        db.session.add_all([a1, a1_dup, a2, a3])
+        db.session.add_all([a1, a1b, a1c, a1_dup, a2, a3])
         db.session.flush()
         db.session.add(PortfolioPurchase(analysis_id=a3.id, purchase_date=date(2026, 11, 16), added_by=1))
         db.session.commit()
@@ -121,4 +125,88 @@ def test_notion_reconcile_prunes_orphans_and_preserves_protected(app):
         assert db.session.get(Analysis, a1_dup.id) is None
         assert db.session.get(Analysis, a2.id) is None
         assert db.session.get(Analysis, a3.id) is not None
+
+
+def test_positive_outlook_charts_and_landing_page(app):
+    import json
+    from app.models import (
+        Analysis, BenchmarkPrice, CalculationSnapshot, Company,
+        CompanySectorCache, PerformanceCalculation, User, analysis_analysts
+    )
+    from app.utils.neon_cache import (
+        get_cached_halfyear_momentum, get_cached_regional_alpha, get_cached_top_sectors
+    )
+
+    with app.app_context():
+        u1 = User(email='chart_a1@example.com', full_name='Chart Analyst One')
+        u2 = User(email='chart_a2@example.com', full_name='Chart Analyst Two')
+        db.session.add_all([u1, u2])
+        db.session.flush()
+
+        c_em1 = Company(name='Chart EM Co 1', ticker_symbol='CEM1.WA')
+        c_em2 = Company(name='Chart EM Co 2', ticker_symbol='CEM2.WA')
+        c_upd = Company(name='Chart EM Co 1 - update', ticker_symbol=None)
+        db.session.add_all([c_em1, c_em2, c_upd])
+        db.session.flush()
+
+        db.session.add_all([
+            CompanySectorCache(company_id=c_em1.id, sector='Industrials'),
+            CompanySectorCache(company_id=c_em2.id, sector='Industrials'),
+        ])
+
+        a1 = Analysis(company_id=c_em1.id, analysis_date=date(2026, 2, 10), status='Portfolio')
+        a2 = Analysis(company_id=c_em2.id, analysis_date=date(2026, 8, 10), status='On Watchlist')
+        a3 = Analysis(company_id=c_upd.id, analysis_date=date(2026, 10, 10), status='Update')
+        db.session.add_all([a1, a2, a3])
+        db.session.flush()
+
+        db.session.execute(analysis_analysts.insert().values([
+            {'analysis_id': a1.id, 'user_id': u1.id, 'role': 'analyst'},
+            {'analysis_id': a2.id, 'user_id': u1.id, 'role': 'analyst'},
+            {'analysis_id': a2.id, 'user_id': u2.id, 'role': 'analyst'},
+            {'analysis_id': a3.id, 'user_id': u2.id, 'role': 'analyst'},
+        ]))
+
+        db.session.add_all([
+            PerformanceCalculation(
+                analysis_id=a1.id, calculation_date=date(2026, 12, 20),
+                price_at_analysis=100.0, price_current=125.0, return_pct=25.0,
+            ),
+            PerformanceCalculation(
+                analysis_id=a2.id, calculation_date=date(2026, 12, 20),
+                price_at_analysis=100.0, price_current=115.0, return_pct=15.0,
+            ),
+            BenchmarkPrice(ticker='EEMS', date=date(2026, 2, 10), close_price=50.0),
+            BenchmarkPrice(ticker='EEMS', date=date(2026, 8, 10), close_price=52.0),
+            BenchmarkPrice(ticker='EEMS', date=date(2026, 12, 20), close_price=51.0),
+        ])
+        for tk in ('CEM1.WA', 'CEM2.WA'):
+            key = f'company-fundamentals:{tk}'
+            if not db.session.get(CalculationSnapshot, key):
+                db.session.add(CalculationSnapshot(
+                    key=key,
+                    payload=json.dumps({'ticker': tk, 'modules': {'assetProfile': {'country': 'Poland'}}}),
+                ))
+        db.session.commit()
+
+        reg = get_cached_regional_alpha(force_refresh=True)
+        assert reg is not None and reg['regions']
+        em = next(r for r in reg['regions'] if r['key'] == 'em_cee')
+        assert em['benchmark'] == 'EEMS'
+        assert em['alpha'] > 0
+
+        mom = get_cached_halfyear_momentum(force_refresh=True)
+        assert mom is not None and '2026 H1' in mom['labels'] and '2026 H2' in mom['labels']
+        assert mom['summary']['latest_analysts'] >= 2
+
+        sec = get_cached_top_sectors(force_refresh=True)
+        assert sec is not None and any(r['sector'] == 'Industrials' for r in sec['rows'])
+
+        client = app.test_client()
+        resp = client.get('/')
+        assert resp.status_code == 200
+        html = resp.get_data(as_text=True)
+        assert 'id="regionalAlphaChart"' in html
+        assert 'id="topSectorsChart"' in html
+        assert 'id="momentumChart"' in html
 

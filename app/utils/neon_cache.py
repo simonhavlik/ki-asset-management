@@ -65,6 +65,8 @@ KEY_PREFIX = {
     'main_chart': 'main:chart',
     'main_growth': 'main:growth',
     'main_sectors': 'main:sectors',
+    'main_regional_alpha': 'main:regional_alpha',
+    'main_momentum': 'main:momentum',
     'main_blog_posts': 'main:blog_posts',
     'main_featured_research': 'main:featured_research',
     'dashboard': 'dashboard',
@@ -316,7 +318,7 @@ def get_cached_growth_timeline(force_refresh: bool = False) -> Optional[dict]:
     # Fetch from DB
     try:
         from ..utils.presentation_export import get_growth_timeline_for_chart
-        growth_data = get_growth_timeline_for_chart()
+        growth_data = get_growth_timeline_for_chart(use_cache=not force_refresh)
     except Exception as e:
         logger.warning(f"Error loading growth timeline: {e}")
         raise
@@ -347,7 +349,7 @@ def get_cached_top_sectors(force_refresh: bool = False) -> Optional[list]:
     # Fetch from DB
     try:
         from ..utils.presentation_export import get_sector_analysis
-        sector_data = get_sector_analysis()
+        sector_data = get_sector_analysis(use_cache=not force_refresh)
         top_sectors = sector_data.get('best_sectors')
     except Exception as e:
         logger.warning(f"Error loading sector data: {e}")
@@ -360,6 +362,66 @@ def get_cached_top_sectors(force_refresh: bool = False) -> Optional[list]:
             logger.warning(f"Failed to cache sectors: {e}")
     
     return top_sectors
+
+
+@snapshot(default=None)
+def get_cached_regional_alpha(force_refresh: bool = False) -> Optional[dict]:
+    """Get cached regional alpha vs matched regional benchmarks for landing page."""
+    cache = get_cache()
+    cache_key = KEY_PREFIX['main_regional_alpha']
+
+    if not force_refresh and cache and NEON_OPTIMIZE:
+        try:
+            cached = cache.get(cache_key)
+            if cached is not None:
+                return cached
+        except Exception:
+            pass
+
+    try:
+        from ..utils.presentation_export import get_regional_alpha_for_chart
+        data = get_regional_alpha_for_chart()
+    except Exception as e:
+        logger.warning(f"Error loading regional alpha data: {e}")
+        raise
+
+    if cache and NEON_OPTIMIZE:
+        try:
+            cache.set(cache_key, data, timeout=PUBLIC_DATA_TIMEOUT)
+        except Exception as e:
+            logger.warning(f"Failed to cache regional alpha: {e}")
+
+    return data
+
+
+@snapshot(default=None)
+def get_cached_halfyear_momentum(force_refresh: bool = False) -> Optional[dict]:
+    """Get cached half-year research output and active analyst momentum for landing page."""
+    cache = get_cache()
+    cache_key = KEY_PREFIX['main_momentum']
+
+    if not force_refresh and cache and NEON_OPTIMIZE:
+        try:
+            cached = cache.get(cache_key)
+            if cached is not None:
+                return cached
+        except Exception:
+            pass
+
+    try:
+        from ..utils.presentation_export import get_halfyear_momentum_for_chart
+        data = get_halfyear_momentum_for_chart()
+    except Exception as e:
+        logger.warning(f"Error loading half-year momentum data: {e}")
+        raise
+
+    if cache and NEON_OPTIMIZE:
+        try:
+            cache.set(cache_key, data, timeout=PUBLIC_DATA_TIMEOUT)
+        except Exception as e:
+            logger.warning(f"Failed to cache half-year momentum: {e}")
+
+    return data
 
 
 def _serialize_blog_post(post) -> dict:
@@ -960,6 +1022,8 @@ def invalidate_main_cache():
         KEY_PREFIX['main_chart'],
         KEY_PREFIX['main_growth'],
         KEY_PREFIX['main_sectors'],
+        KEY_PREFIX['main_regional_alpha'],
+        KEY_PREFIX['main_momentum'],
         KEY_PREFIX['main_blog_posts'],
         KEY_PREFIX['main_featured_research'],
     ]
@@ -1076,6 +1140,20 @@ def warm_public_caches(strict=False):
     except Exception as e:
         failures.append(str(e))
         logger.warning(f"Failed to warm top_sectors: {e}")
+
+    try:
+        get_cached_regional_alpha(force_refresh=True)
+        warmed.append('regional_alpha')
+    except Exception as e:
+        failures.append(str(e))
+        logger.warning(f"Failed to warm regional_alpha: {e}")
+
+    try:
+        get_cached_halfyear_momentum(force_refresh=True)
+        warmed.append('halfyear_momentum')
+    except Exception as e:
+        failures.append(str(e))
+        logger.warning(f"Failed to warm halfyear_momentum: {e}")
     
     try:
         get_cached_latest_blog_posts(limit=3, force_refresh=True)

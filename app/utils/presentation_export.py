@@ -33,7 +33,7 @@ from ..utils.performance import get_vote_counts_for_analyses
 from ..models import (
     Analysis, User, Company, PerformanceCalculation, 
     AnalystMapping, PortfolioPurchase, CompanySectorCache, Vote,
-    StockPrice
+    StockPrice, BenchmarkPrice, CalculationSnapshot, analysis_analysts
 )
 
 logger = logging.getLogger(__name__)
@@ -598,11 +598,12 @@ def get_sector_analysis(use_cache: bool = True) -> Dict[str, Any]:
         except Exception as e:
             logger.warning(f"Error reading sector analysis cache: {e}")
     
-    # NOTE: this used to select func.stddev(...) in SQL. stddev() is a PostgreSQL
-    # aggregate that SQLite does not provide, so a local SQLite run raised
-    # "no such function: stddev" and the whole presentation export failed.
-    # Aggregate in Python instead (sample standard deviation, ddof=1, matching
-    # PostgreSQL's stddev semantics). Row counts here are in the hundreds.
+    # Use the latest PerformanceCalculation per approved analysis (Watchlist + Portfolio)
+    latest_perf = db.session.query(
+        PerformanceCalculation.analysis_id,
+        func.max(PerformanceCalculation.calculation_date).label('max_dt')
+    ).group_by(PerformanceCalculation.analysis_id).subquery()
+
     raw_rows = db.session.query(
         CompanySectorCache.sector,
         PerformanceCalculation.return_pct,
@@ -613,8 +614,13 @@ def get_sector_analysis(use_cache: bool = True) -> Dict[str, Any]:
         Analysis, Analysis.company_id == Company.id
     ).join(
         PerformanceCalculation, PerformanceCalculation.analysis_id == Analysis.id
+    ).join(
+        latest_perf,
+        (latest_perf.c.analysis_id == PerformanceCalculation.analysis_id) &
+        (latest_perf.c.max_dt == PerformanceCalculation.calculation_date)
     ).filter(
-        Analysis.status == 'On Watchlist'
+        Analysis.status.in_(['On Watchlist', 'Portfolio']),
+        CompanySectorCache.sector.isnot(None)
     ).all()
 
     grouped = {}
@@ -632,11 +638,13 @@ def get_sector_analysis(use_cache: bool = True) -> Dict[str, Any]:
         returns = entry['returns']
         avg_return = sum(returns) / len(returns) if returns else None
         stddev_return = float(np.std(returns, ddof=1)) if len(returns) > 1 else 0.0
+        win_rate = (100.0 * sum(1 for r in returns if r > 0) / len(returns)) if returns else 0.0
         sector_data.append(SimpleNamespace(
             sector=sector,
             analysis_count=len(entry['ids']),
             avg_return=avg_return,
             stddev_return=stddev_return,
+            win_rate=win_rate,
         ))
     
     # Best sectors by return - only positive returns
@@ -646,8 +654,9 @@ def get_sector_analysis(use_cache: bool = True) -> Dict[str, Any]:
             best_sectors.append({
                 'sector': row.sector,
                 'count': row.analysis_count,
-                'avg_return': float(row.avg_return),
-                'stddev': float(row.stddev_return) if row.stddev_return else 0
+                'avg_return': round(float(row.avg_return), 1),
+                'win_rate': round(float(row.win_rate), 0),
+                'stddev': round(float(row.stddev_return), 1) if row.stddev_return else 0
             })
     
     best_sectors.sort(key=lambda x: x['avg_return'], reverse=True)
@@ -748,7 +757,7 @@ def get_growth_timeline(use_cache: bool = True) -> Dict[str, Any]:
         if analysis.analysis_date:
             month_key = analysis.analysis_date.replace(day=1)
             monthly_data[month_key]['total'] += 1
-            if analysis.status == 'On Watchlist':
+            if analysis.status in ('On Watchlist', 'Portfolio'):
                 monthly_data[month_key]['approved'] += 1
     
     # Sort by month
@@ -799,14 +808,14 @@ def get_growth_timeline(use_cache: bool = True) -> Dict[str, Any]:
     return result
 
 
-def get_growth_timeline_for_chart() -> Dict[str, Any]:
+def get_growth_timeline_for_chart(use_cache: bool = True) -> Dict[str, Any]:
     """
     Get growth timeline data formatted for Chart.js on main page.
     
     Returns:
         Dict with labels and datasets for Chart.js
     """
-    data = get_growth_timeline(use_cache=True)
+    data = get_growth_timeline(use_cache=use_cache)
     
     if not data.get('dates'):
         return {'labels': [], 'datasets': []}
@@ -846,6 +855,220 @@ def get_growth_timeline_for_chart() -> Dict[str, Any]:
             }
         ],
         'summary': data.get('summary', {})
+    }
+
+
+_EM_CEE_COUNTRIES = {
+    'Poland', 'Slovenia', 'Bulgaria', 'Czech Republic', 'Czechia', 'Hungary', 'Romania',
+    'Kazakhstan', 'Brazil', 'Uruguay', 'Argentina', 'Mexico', 'Chile', 'Colombia', 'Peru',
+    'Singapore', 'Indonesia', 'Malaysia', 'Thailand', 'Philippines', 'Vietnam', 'India',
+    'South Korea', 'Taiwan', 'South Africa', 'Turkey', 'Greece', 'Egypt', 'Saudi Arabia',
+    'United Arab Emirates', 'Qatar', 'Kuwait', 'Democratic Republic of the Congo',
+    'Mauritius', 'Cayman Islands',
+}
+_CHINA_COUNTRIES = {'China', 'Hong Kong'}
+_EM_SUFFIXES = ('.WA', '.IL', '.SA', '.PR', '.MX', '.BO', '.NS', '.KS', '.TW', '.JK', '.BK')
+
+
+def _classify_region_and_benchmark(ticker: str, country: Optional[str]) -> Tuple[str, str]:
+    """Map a company to its strategy region key and matched regional benchmark ETF."""
+    t = (ticker or '').strip().upper()
+    c = (country or '').strip()
+    if c in _CHINA_COUNTRIES or t.endswith(('.HK', '.SS', '.SZ')):
+        return 'china', 'MCHI'
+    if c in _EM_CEE_COUNTRIES or t.endswith(_EM_SUFFIXES):
+        return 'em_cee', 'EEMS'
+    if c == 'United States' or (not c and '.' not in t):
+        return 'us', 'SPY'
+    return 'europe_global', 'VT'
+
+
+def get_regional_alpha_for_chart() -> Optional[Dict[str, Any]]:
+    """Compare approved analyses against matched regional benchmarks over identical windows.
+
+    Returns positive-alpha core strategy regions (EM/CEE vs EEMS, US vs SPY,
+    Europe & Global vs VT) so the landing page strategy section stays backed by
+    live database calculations rather than static numbers.
+    """
+    latest_perf = db.session.query(
+        PerformanceCalculation.analysis_id,
+        func.max(PerformanceCalculation.calculation_date).label('max_dt')
+    ).group_by(PerformanceCalculation.analysis_id).subquery()
+
+    rows = db.session.query(Analysis, Company, PerformanceCalculation).join(
+        Company, Analysis.company_id == Company.id
+    ).join(
+        PerformanceCalculation, PerformanceCalculation.analysis_id == Analysis.id
+    ).join(
+        latest_perf,
+        (latest_perf.c.analysis_id == PerformanceCalculation.analysis_id) &
+        (latest_perf.c.max_dt == PerformanceCalculation.calculation_date)
+    ).filter(
+        Analysis.status.in_(['On Watchlist', 'Portfolio']),
+        Analysis.analysis_date.isnot(None),
+        PerformanceCalculation.return_pct.isnot(None),
+    ).all()
+
+    if not rows:
+        return None
+
+    # Load cached Yahoo assetProfile countries in one query
+    snaps = {}
+    for row in CalculationSnapshot.query.filter(
+        CalculationSnapshot.key.like('company-fundamentals:%')
+    ).all():
+        try:
+            payload = json.loads(row.payload)
+            country = payload.get('modules', {}).get('assetProfile', {}).get('country')
+            if country:
+                snaps[row.key.split(':', 1)[1].upper()] = country
+        except (ValueError, TypeError):
+            continue
+
+    # Load benchmark price series once, deduplicated by date
+    bm_series: Dict[str, List[Tuple[date, float]]] = defaultdict(list)
+    seen_bm = set()
+    for bp in BenchmarkPrice.query.filter(
+        BenchmarkPrice.ticker.in_(['EEMS', 'VT', 'SPY'])
+    ).order_by(BenchmarkPrice.date.asc(), BenchmarkPrice.id.desc()).all():
+        key = (bp.ticker, bp.date)
+        if key in seen_bm:
+            continue
+        seen_bm.add(key)
+        bm_series[bp.ticker].append((bp.date, float(bp.close_price)))
+
+    def _matched_benchmark_return(bm_ticker: str, start_dt: date, end_dt: date) -> Optional[float]:
+        series = bm_series.get(bm_ticker)
+        if not series:
+            return None
+        start_px = next((px for dt, px in series if dt >= start_dt), None)
+        end_px = next((px for dt, px in reversed(series) if dt <= end_dt), None)
+        if start_px and end_px and start_px > 0:
+            return ((end_px - start_px) / start_px) * 100.0
+        return None
+
+    buckets: Dict[Tuple[str, str], List[Tuple[float, float]]] = defaultdict(list)
+    for analysis, company, perf in rows:
+        ticker = (company.ticker_symbol or '').strip().upper()
+        if not ticker:
+            continue
+        region_key, bm_ticker = _classify_region_and_benchmark(ticker, snaps.get(ticker))
+        if region_key not in ('em_cee', 'europe_global', 'us'):
+            continue
+        bm_ret = _matched_benchmark_return(bm_ticker, analysis.analysis_date, perf.calculation_date)
+        if bm_ret is None:
+            continue
+        buckets[(region_key, bm_ticker)].append((float(perf.return_pct), bm_ret))
+
+    regions = []
+    total_scored = 0
+    total_beat = 0
+    for (region_key, bm_ticker), pairs in buckets.items():
+        if len(pairs) < 2:
+            continue
+        avg_ret = sum(r for r, _ in pairs) / len(pairs)
+        avg_bm = sum(b for _, b in pairs) / len(pairs)
+        alpha = avg_ret - avg_bm
+        if alpha <= 0:
+            continue
+        beats = sum(1 for r, b in pairs if r > b)
+        beat_rate = (beats / len(pairs)) * 100.0
+        total_scored += len(pairs)
+        total_beat += beats
+        regions.append({
+            'key': region_key,
+            'benchmark': bm_ticker,
+            'count': len(pairs),
+            'avg_return': round(avg_ret, 1),
+            'avg_benchmark': round(avg_bm, 1),
+            'alpha': round(alpha, 1),
+            'beat_rate': round(beat_rate, 0),
+        })
+
+    if not regions:
+        return None
+
+    regions.sort(key=lambda r: r['alpha'], reverse=True)
+    best = regions[0]
+    return {
+        'regions': regions,
+        'summary': {
+            'total_scored': total_scored,
+            'overall_beat_rate': round((total_beat / total_scored) * 100.0, 0) if total_scored else 0,
+            'best_region_key': best['key'],
+            'best_benchmark': best['benchmark'],
+            'best_alpha': best['alpha'],
+        }
+    }
+
+
+def get_halfyear_momentum_for_chart() -> Optional[Dict[str, Any]]:
+    """Compute semiannual stock research output and active analyst counts from DB."""
+    rows = db.session.query(Analysis, Company).join(
+        Company, Analysis.company_id == Company.id
+    ).filter(
+        Analysis.analysis_date.isnot(None),
+        Analysis.analysis_date <= date.today(),
+    ).all()
+
+    if not rows:
+        return None
+
+    analyst_links = db.session.query(
+        analysis_analysts.c.analysis_id,
+        analysis_analysts.c.user_id
+    ).filter(
+        analysis_analysts.c.role == 'analyst'
+    ).all()
+    analysts_by_analysis: Dict[int, set] = defaultdict(set)
+    for aid, uid in analyst_links:
+        analysts_by_analysis[aid].add(uid)
+
+    by_hy = defaultdict(lambda: {'analyses': 0, 'updates': 0, 'approved': 0, 'analysts': set()})
+    for analysis, company in rows:
+        if analysis.status in ('Other', 'Administration'):
+            continue
+        name = (company.name or '').strip()
+        ticker = (company.ticker_symbol or '').strip()
+        is_update = 'update' in name.lower()
+        if not ticker and not is_update:
+            continue
+        hy_key = (analysis.analysis_date.year, 1 if analysis.analysis_date.month <= 6 else 2)
+        if is_update:
+            by_hy[hy_key]['updates'] += 1
+        else:
+            by_hy[hy_key]['analyses'] += 1
+        if analysis.status in ('On Watchlist', 'Portfolio'):
+            by_hy[hy_key]['approved'] += 1
+        by_hy[hy_key]['analysts'].update(analysts_by_analysis.get(analysis.id, set()))
+
+    if not by_hy:
+        return None
+
+    sorted_keys = sorted(by_hy.keys())
+    labels = [f'{yr} H{half}' for yr, half in sorted_keys]
+    analyses_series = [by_hy[k]['analyses'] for k in sorted_keys]
+    updates_series = [by_hy[k]['updates'] for k in sorted_keys]
+    outputs_series = [by_hy[k]['analyses'] + by_hy[k]['updates'] for k in sorted_keys]
+    analysts_series = [len(by_hy[k]['analysts']) for k in sorted_keys]
+
+    first_analysts = analysts_series[0] if analysts_series else 0
+    latest_analysts = analysts_series[-1] if analysts_series else 0
+    growth_multiple = round(latest_analysts / first_analysts, 1) if first_analysts > 0 else 1.0
+
+    return {
+        'labels': labels,
+        'analyses': analyses_series,
+        'updates': updates_series,
+        'outputs': outputs_series,
+        'active_analysts': analysts_series,
+        'summary': {
+            'latest_period': labels[-1],
+            'latest_outputs': outputs_series[-1],
+            'latest_analysts': latest_analysts,
+            'analyst_growth_x': growth_multiple,
+            'total_outputs': sum(outputs_series),
+        }
     }
 
 

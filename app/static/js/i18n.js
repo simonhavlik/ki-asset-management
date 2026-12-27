@@ -1320,7 +1320,32 @@
         "partners.add": "Add partner",
         "partners.save": "Save partners",
         "partners.invalid": "Check the highlighted fields. Use HTTPS addresses for external images and links.",
-        "polish.collected": "Retrieved"
+        "polish.collected": "Retrieved",
+        "strategy.regional_alpha_title": "<i class=\"bi bi-globe-europe-africa\"></i> Regional Research Edge",
+        "strategy.regional_alpha_sub": "Approved ideas versus matched regional indices over identical holding periods",
+        "strategy.regional_alpha_badge": "Matched-window comparison",
+        "strategy.col_region": "Region",
+        "strategy.col_index": "Index",
+        "strategy.col_alpha": "Alpha",
+        "strategy.col_beat": "Beat",
+        "strategy.region_em_cee": "EM / CEE",
+        "strategy.region_europe_global": "Europe & Global",
+        "strategy.region_us": "US",
+        "strategy.regional_alpha_note": "Total-return ETF benchmarks measured from each company's analysis date to the latest price update.",
+        "strategy.chart_kiam": "KI AM Approved",
+        "strategy.chart_benchmark": "Matched Benchmark",
+        "home.approved_badge": "Approved ideas",
+        "home.top_sectors_note": "GICS sectors with at least two approved analyses and positive average return.",
+        "home.sector_avg_return": "Avg. return",
+        "home.analyses_unit": "analyses",
+        "home.positive_unit": "positive",
+        "team.momentum_title": "<i class=\"bi bi-people-fill\"></i> Semiannual Research Momentum",
+        "team.momentum_sub": "Stock analyses, position updates and active analysts in each half-year",
+        "team.momentum_analysts_latest": "Active analysts",
+        "team.momentum_outputs_latest": "Research outputs",
+        "team.chart_analyses": "Stock analyses",
+        "team.chart_updates": "Position updates",
+        "team.chart_analysts": "Active analysts"
     },
     "cs": {
         "wall.all_comments": "Všechny komentáře",
@@ -2606,7 +2631,32 @@
         "partners.add": "Přidat partnera",
         "partners.save": "Uložit partnery",
         "partners.invalid": "Zkontrolujte zvýrazněná pole. U externích obrázků a odkazů použijte adresy HTTPS.",
-        "polish.collected": "Získáno"
+        "polish.collected": "Získáno",
+        "strategy.regional_alpha_title": "<i class=\"bi bi-globe-europe-africa\"></i> Regionální alfa výzkumu",
+        "strategy.regional_alpha_sub": "Schválené analýzy proti odpovídajícím regionálním indexům za stejné období",
+        "strategy.regional_alpha_badge": "Stejné časové okno",
+        "strategy.col_region": "Region",
+        "strategy.col_index": "Index",
+        "strategy.col_alpha": "Alfa",
+        "strategy.col_beat": "Poráží index",
+        "strategy.region_em_cee": "EM / CEE",
+        "strategy.region_europe_global": "Evropa a svět",
+        "strategy.region_us": "USA",
+        "strategy.regional_alpha_note": "Total-return ETF benchmarky měřené od data každé analýzy k poslední aktualizaci cen.",
+        "strategy.chart_kiam": "KI AM schválené",
+        "strategy.chart_benchmark": "Regionální index",
+        "home.approved_badge": "Schválené nápady",
+        "home.top_sectors_note": "GICS sektory s alespoň dvěma schválenými analýzami a kladným průměrným výnosem.",
+        "home.sector_avg_return": "Průměrný výnos",
+        "home.analyses_unit": "analýz",
+        "home.positive_unit": "v zisku",
+        "team.momentum_title": "<i class=\"bi bi-people-fill\"></i> Pololetní tempo výzkumu",
+        "team.momentum_sub": "Akciové analýzy, updaty pozic a aktivní analytici v každém pololetí",
+        "team.momentum_analysts_latest": "Aktivních analytiků",
+        "team.momentum_outputs_latest": "Výstupů výzkumu",
+        "team.chart_analyses": "Akciové analýzy",
+        "team.chart_updates": "Updaty pozic",
+        "team.chart_analysts": "Aktivní analytici"
     }
 };
 
@@ -2651,6 +2701,9 @@
 
             var indicator = document.getElementById('lang-indicator');
             if (indicator) { indicator.textContent = this.current.toUpperCase(); }
+            try {
+                window.dispatchEvent(new CustomEvent('ki:langchange', { detail: { lang: this.current } }));
+            } catch (e) { /* older browsers */ }
         },
 
         apply: function () {

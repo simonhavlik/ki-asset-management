@@ -219,7 +219,7 @@ def _reconcile_notion_snapshot(csv_content: str) -> int:
                 .join(Company, Analysis.company_id == Company.id)
                 .order_by(Analysis.id.asc())
                 .all())
-    if len(all_rows) >= 10 and len(live_keys) < len(all_rows) * 0.5:
+    if len(all_rows) >= 2 and len(live_keys) < len(all_rows) * 0.5:
         logger.warning(
             'Skipping Notion prune: live snapshot (%d) is <50%% of DB (%d)',
             len(live_keys), len(all_rows),

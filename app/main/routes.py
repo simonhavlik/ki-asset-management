@@ -475,6 +475,8 @@ def index():
         get_cached_board_portfolio_series,
         get_cached_growth_timeline,
         get_cached_top_sectors,
+        get_cached_regional_alpha,
+        get_cached_halfyear_momentum,
         get_cached_featured_research
     )
     
@@ -485,6 +487,8 @@ def index():
     chart_data = get_cached_board_portfolio_series(purchased_only=purchased, years=None)
     growth_data = get_cached_growth_timeline()
     top_sectors = get_cached_top_sectors()
+    regional_alpha = get_cached_regional_alpha()
+    halfyear_momentum = get_cached_halfyear_momentum()
     featured_research = get_cached_featured_research(limit=6)
     from ..utils.site_content import get_partners, get_market_tape
     partners = get_partners()
@@ -495,6 +499,8 @@ def index():
                          chart_data=chart_data,
                          growth_data=growth_data,
                          top_sectors=top_sectors,
+                         regional_alpha=regional_alpha,
+                         halfyear_momentum=halfyear_momentum,
                          featured_research=featured_research, partners=partners,
                          market_tape=market_tape, public_portfolio_mode=public_portfolio_mode)
 

@@ -50,7 +50,8 @@ def _ticker_has_price_data(ticker: str) -> bool:
     return not df.empty
 
 
-def fetch_prices(ticker: str, start_date: date, end_date: date) -> pd.DataFrame:
+def fetch_prices(ticker: str, start_date: date, end_date: date,
+                 use_adjusted: bool = False) -> pd.DataFrame:
     """
     Fetch historical prices from Yahoo Finance using yahooquery.
     
@@ -58,6 +59,8 @@ def fetch_prices(ticker: str, start_date: date, end_date: date) -> pd.DataFrame:
         ticker: Stock ticker symbol (e.g., 'AAPL', 'MSFT', 'SAP.DE')
         start_date: Start date for historical data
         end_date: End date for historical data
+        use_adjusted: If True, prefer split/dividend-adjusted close ('adjclose')
+            so ETF distributions do not create artificial return drops.
     
     Returns:
         DataFrame with columns: Date, close_price, volume
@@ -96,7 +99,8 @@ def fetch_prices(ticker: str, start_date: date, end_date: date) -> pd.DataFrame:
             
             # Ensure we have the required columns
             # yahooquery uses 'close' (lowercase), not 'Close'
-            required_cols = ['date', 'close']
+            price_col = 'adjclose' if (use_adjusted and 'adjclose' in data.columns) else 'close'
+            required_cols = ['date', price_col]
             for col in required_cols:
                 if col not in data.columns:
                     logger.error(f"Missing column '{col}' in data for {ticker}. Available: {list(data.columns)}")
@@ -105,10 +109,12 @@ def fetch_prices(ticker: str, start_date: date, end_date: date) -> pd.DataFrame:
             # Rename columns to match expected format
             column_map = {
                 'date': 'Date',
-                'close': 'close_price',
+                price_col: 'close_price',
                 'volume': 'volume'
             }
             data = data.rename(columns=column_map)
+            if use_adjusted and price_col == 'adjclose' and 'close' in data.columns:
+                data['close_price'] = data['close_price'].fillna(data['close'])
             
             # Select only required columns (volume is optional)
             result_cols = ['Date', 'close_price']
@@ -216,8 +222,8 @@ def fetch_prices_batch(tickers: List[str], start_date: date, end_date: date) -> 
 
 
 def fetch_benchmark_prices(ticker: str, start_date: date, end_date: date) -> pd.DataFrame:
-    """Fetch historical prices for a benchmark ticker."""
-    return fetch_prices(ticker, start_date, end_date)
+    """Fetch total-return (adjusted close) historical prices for a benchmark ETF."""
+    return fetch_prices(ticker, start_date, end_date, use_adjusted=True)
 
 
 def update_prices_for_company(company: Company, force: bool = False) -> int:
@@ -365,7 +371,7 @@ def update_benchmark_prices(tickers: Optional[List[str]] = None, force: bool = F
             existing_dates = {d[0] for d in db.session.query(BenchmarkPrice.date).filter_by(ticker=ticker).all()}
 
             logger.info(f"Benchmark {ticker}: incremental fetch {start_date}..{end_date} (latest stored={latest_existing})")
-            df = fetch_prices(ticker, start_date, end_date)
+            df = fetch_prices(ticker, start_date, end_date, use_adjusted=True)
             time.sleep(0.5)
 
             if df.empty:
