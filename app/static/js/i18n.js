@@ -1345,7 +1345,8 @@
         "team.momentum_outputs_latest": "Research outputs",
         "team.chart_analyses": "Stock analyses",
         "team.chart_updates": "Position updates",
-        "team.chart_analysts": "Active analysts"
+        "team.chart_analysts": "Active analysts",
+        "home.alpha_vs_eems": "Alpha vs EEMS"
     },
     "cs": {
         "wall.all_comments": "Všechny komentáře",
@@ -2656,7 +2657,8 @@
         "team.momentum_outputs_latest": "Výstupů výzkumu",
         "team.chart_analyses": "Akciové analýzy",
         "team.chart_updates": "Updaty pozic",
-        "team.chart_analysts": "Aktivní analytici"
+        "team.chart_analysts": "Aktivní analytici",
+        "home.alpha_vs_eems": "Alfa vůči EEMS"
     }
 };
 

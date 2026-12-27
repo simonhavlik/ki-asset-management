@@ -143,12 +143,16 @@ def get_dashboard_stats(purchased_only=False):
         total_meetings = db.session.query(func.count(func.distinct(Analysis.analysis_date))).scalar() or 0
         
         approved_analysis_ids = []
+        entry_date_map = {}
         earliest_date = None
         if purchased_only:
             from ..models import PortfolioPurchase
             purchases = PortfolioPurchase.query.all()
             approved_analysis_ids = list({p.analysis_id for p in purchases})
-            earliest_date = min((p.purchase_date for p in purchases), default=None)
+            for p in purchases:
+                if p.purchase_date:
+                    entry_date_map[p.analysis_id] = p.purchase_date
+            earliest_date = min((p.purchase_date for p in purchases if p.purchase_date), default=None)
         else:
             all_watchlist = Analysis.query.filter(
                 Analysis.status.in_(['On Watchlist', 'Portfolio'])
@@ -158,16 +162,19 @@ def get_dashboard_stats(purchased_only=False):
                 votes = vote_counts.get(analysis.id, {'yes': 0, 'no': 0})
                 if votes['yes'] > votes['no']:
                     approved_analysis_ids.append(analysis.id)
-                    if earliest_date is None or analysis.analysis_date < earliest_date:
+                    if analysis.analysis_date:
+                        entry_date_map[analysis.id] = analysis.analysis_date
+                    if earliest_date is None or (analysis.analysis_date and analysis.analysis_date < earliest_date):
                         earliest_date = analysis.analysis_date
 
         portfolio_positions = len(approved_analysis_ids)
         
-        # Calculate since-inception return (same as Board page for fair comparison)
+        # Calculate since-inception return AND apples-to-apples matched-window benchmark returns
         portfolio_return = None
         portfolio_return_inception = None
         portfolio_updated = None
         days_since_inception = 365  # default to 1 year
+        matched_windows = []
         
         if approved_analysis_ids:
             total_return = 0.0
@@ -184,20 +191,37 @@ def get_dashboard_stats(purchased_only=False):
                     count += 1
                     if latest_date is None or perf.calculation_date > latest_date:
                         latest_date = perf.calculation_date
+                    ed = entry_date_map.get(analysis_id)
+                    if ed and perf.calculation_date:
+                        matched_windows.append((ed, perf.calculation_date))
             
             if count > 0:
                 portfolio_return_inception = round(total_return / count, 2)
                 portfolio_return = portfolio_return_inception
                 portfolio_updated = latest_date
                 
-                # Calculate days since inception for benchmark comparison
                 if earliest_date:
                     days_since_inception = (date.today() - earliest_date).days
         
-        # Get benchmark returns over same period as portfolio (for fair comparison)
-        benchmark_spy = get_benchmark_return('SPY', days_since_inception)
-        benchmark_ftse = get_benchmark_return('VT', days_since_inception)  # FTSE All-World
-        benchmark_eems = get_benchmark_return('EEMS', days_since_inception)  # Emerging Markets
+        def _matched_bm(ticker):
+            if matched_windows:
+                from ..models import BenchmarkPrice
+                arr = [(r.date, float(r.close_price)) for r in BenchmarkPrice.query.filter_by(
+                    ticker=ticker
+                ).order_by(BenchmarkPrice.date.asc()).all()]
+                vals = []
+                for start_dt, end_dt in matched_windows:
+                    sp = next((p for d, p in arr if d >= start_dt), None)
+                    ep = next((p for d, p in reversed(arr) if d <= end_dt), None)
+                    if sp and ep and sp > 0:
+                        vals.append(((ep - sp) / sp) * 100.0)
+                if vals:
+                    return sum(vals) / len(vals)
+            return get_benchmark_return(ticker, days_since_inception)
+
+        benchmark_spy = _matched_bm('SPY')
+        benchmark_ftse = _matched_bm('VT')
+        benchmark_eems = _matched_bm('EEMS')
         
         # Calculate portfolio risk metrics from the actual monthly time series
         portfolio_metrics = calculate_portfolio_metrics(
@@ -206,6 +230,11 @@ def get_dashboard_stats(purchased_only=False):
             purchased_only=purchased_only,
             benchmark_spy=benchmark_spy,
             days_since_inception=days_since_inception,
+        )
+        alpha_eems = (
+            round(portfolio_return - benchmark_eems, 2)
+            if (portfolio_return is not None and benchmark_eems is not None)
+            else None
         )
         
         return {
@@ -220,6 +249,7 @@ def get_dashboard_stats(purchased_only=False):
             'benchmark_spy': round(benchmark_spy, 2),
             'benchmark_ftse': round(benchmark_ftse, 2),
             'benchmark_eems': round(benchmark_eems, 2),
+            'alpha_eems': alpha_eems,
             **portfolio_metrics
         }
     except Exception:

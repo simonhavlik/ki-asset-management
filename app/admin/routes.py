@@ -279,7 +279,27 @@ def get_portfolio_series(purchased_only=False, years=1):
         dates.append(pd.Timestamp(end_date))
     dates = pd.DatetimeIndex(dates)
     
+    # Preload benchmark series once for matched-window apples-to-apples comparison
+    from collections import defaultdict as _dd
+    bm_cache = _dd(list)
+    for bp in BenchmarkPrice.query.filter(
+        BenchmarkPrice.ticker.in_(['SPY', 'VT', 'EEMS'])
+    ).order_by(BenchmarkPrice.date.asc()).all():
+        bm_cache[bp.ticker].append((bp.date, float(bp.close_price)))
+
+    def _bm_price(ticker, target_dt, forward_fallback=False):
+        arr = bm_cache.get(ticker)
+        if not arr:
+            return None
+        px = next((p for dt, p in reversed(arr) if dt <= target_dt), None)
+        if px is None and forward_fallback:
+            px = next((p for dt, p in arr if dt >= target_dt), None)
+        return px
+
     portfolio_series = []
+    spy_series = []
+    vt_series = []
+    eems_series = []
     date_labels = []
     points_without_data = 0
     
@@ -293,11 +313,16 @@ def get_portfolio_series(purchased_only=False, years=1):
         
         if not active_entries:
             portfolio_series.append(0)
+            spy_series.append(0)
+            vt_series.append(0)
+            eems_series.append(0)
             continue
         
-        # Calculate equal-weighted average return of all active stocks
-        total_return = 0
+        # Calculate equal-weighted average return of all active stocks AND matched-window benchmarks
+        total_return = 0.0
         count = 0
+        bm_totals = {'SPY': 0.0, 'VT': 0.0, 'EEMS': 0.0}
+        bm_counts = {'SPY': 0, 'VT': 0, 'EEMS': 0}
         
         for entry in active_entries:
             analysis = entry['analysis']
@@ -307,11 +332,17 @@ def get_portfolio_series(purchased_only=False, years=1):
             if not company or not company.ticker_symbol:
                 continue
             
-            # Get price at entry date
+            # Get price on or before entry_date, falling back to first price on/after entry_date
             entry_price = StockPrice.query.filter(
                 StockPrice.company_id == company.id,
                 StockPrice.date <= entry_date
             ).order_by(StockPrice.date.desc()).first()
+            if entry_price is None:
+                entry_price = StockPrice.query.filter(
+                    StockPrice.company_id == company.id,
+                    StockPrice.date >= entry_date,
+                    StockPrice.date <= current_date
+                ).order_by(StockPrice.date.asc()).first()
             
             # Get price at current chart date
             current_price = StockPrice.query.filter(
@@ -324,12 +355,25 @@ def get_portfolio_series(purchased_only=False, years=1):
                        float(entry_price.close_price)) * 100
                 total_return += ret
                 count += 1
+                eff_entry = entry_price.date
+                for bt in ('SPY', 'VT', 'EEMS'):
+                    bp0 = _bm_price(bt, eff_entry, forward_fallback=True)
+                    bp1 = _bm_price(bt, current_date, forward_fallback=False)
+                    if bp0 and bp1 and bp0 > 0:
+                        bm_totals[bt] += ((bp1 - bp0) / bp0) * 100.0
+                        bm_counts[bt] += 1
         
         if count > 0:
             avg_return = total_return / count
             portfolio_series.append(round(avg_return, 2))
+            spy_series.append(round(bm_totals['SPY'] / bm_counts['SPY'], 2) if bm_counts['SPY'] else 0)
+            vt_series.append(round(bm_totals['VT'] / bm_counts['VT'], 2) if bm_counts['VT'] else 0)
+            eems_series.append(round(bm_totals['EEMS'] / bm_counts['EEMS'], 2) if bm_counts['EEMS'] else 0)
         else:
             portfolio_series.append(0)
+            spy_series.append(0)
+            vt_series.append(0)
+            eems_series.append(0)
             points_without_data += 1
     
     if portfolio_series and points_without_data == len(portfolio_series):
@@ -345,10 +389,11 @@ def get_portfolio_series(purchased_only=False, years=1):
             years,
         )
     
-    # Generate benchmark series from cached data
-    spy_series = _get_benchmark_series_from_cache(dates, 'SPY')
-    vt_series = _get_benchmark_series_from_cache(dates, 'VT')
-    eems_series = _get_benchmark_series_from_cache(dates, 'EEMS')
+    # Fall back to standard cumulative benchmark series if matched cache had no benchmark rows
+    if not any(bm_cache.values()):
+        spy_series = _get_benchmark_series_from_cache(dates, 'SPY')
+        vt_series = _get_benchmark_series_from_cache(dates, 'VT')
+        eems_series = _get_benchmark_series_from_cache(dates, 'EEMS')
     
     result = {
         'dates': date_labels,

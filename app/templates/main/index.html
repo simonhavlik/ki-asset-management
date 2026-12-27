@@ -114,9 +114,10 @@
                     <!-- Risk-Adjusted Metrics Grid -->
                     <div class="risk-metrics">
                         <div class="risk-metric">
-                            <div class="metric-label" data-i18n="home.alpha_vs_s_p_500">Alpha vs S&P 500</div>
-                            <div class="metric-value {% if stats.alpha_spy is not none and stats.alpha_spy >= 0 %}positive{% else %}negative{% endif %}">
-                                {% if stats.alpha_spy is not none %}{{ "%.1f"|format(stats.alpha_spy) }}%{% else %}--{% endif %}
+                            <div class="metric-label" data-i18n="home.alpha_vs_eems">Alpha vs EEMS</div>
+                            {% set primary_alpha = stats.alpha_eems if stats.alpha_eems is not none else stats.alpha_spy %}
+                            <div class="metric-value {% if primary_alpha is not none and primary_alpha >= 0 %}positive{% else %}negative{% endif %}">
+                                {% if primary_alpha is not none %}{% if primary_alpha > 0 %}+{% endif %}{{ "%.1f"|format(primary_alpha) }}%{% else %}--{% endif %}
                             </div>
                             <div class="metric-subtext" data-i18n="home.excess_return">Excess Return</div>
                         </div>
