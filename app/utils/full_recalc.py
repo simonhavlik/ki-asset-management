@@ -181,43 +181,30 @@ def _publish_results(run_type):
         full_start = end_date - timedelta(days=1825)
         for ticker in BENCHMARK_TICKERS:
             try:
-                # Benchmarks are 5 ETFs; refresh full window with adjusted close so
-                # ETF distributions/dividends never create artificial return cliffs.
+                # Benchmarks are 5 ETFs; replace covered range atomically with
+                # adjusted close so ETF distributions never create return cliffs.
                 df = fetch_benchmark_prices(ticker, full_start, end_date)
                 if df is not None and not df.empty:
-                    existing_rows = {
-                        r.date: r for r in BenchmarkPrice.query.filter_by(ticker=ticker).all()
-                    }
-                    # Prune any legacy duplicate rows for the same (ticker, date)
-                    seen_dates = set()
-                    for row_obj in BenchmarkPrice.query.filter_by(ticker=ticker).order_by(BenchmarkPrice.id.asc()).all():
-                        if row_obj.date in seen_dates:
-                            db.session.delete(row_obj)
-                        else:
-                            seen_dates.add(row_obj.date)
-                            existing_rows[row_obj.date] = row_obj
-
-                    changed = 0
+                    by_date = {}
                     for _, row in df.iterrows():
                         price_date = row['Date'].date() if hasattr(row['Date'], 'date') else row['Date']
-                        new_val = float(row['close_price'])
-                        existing = existing_rows.get(price_date)
-                        if existing is not None:
-                            if abs(float(existing.close_price) - new_val) > 1e-4:
-                                existing.close_price = new_val
-                                changed += 1
-                        else:
-                            rec = BenchmarkPrice(
-                                ticker=ticker,
-                                date=price_date,
-                                close_price=new_val,
-                            )
-                            db.session.add(rec)
-                            existing_rows[price_date] = rec
-                            changed += 1
-                    if changed:
+                        by_date[price_date] = float(row['close_price'])
+                    if by_date:
+                        min_dt, max_dt = min(by_date), max(by_date)
+                        BenchmarkPrice.query.filter(
+                            BenchmarkPrice.ticker == ticker,
+                            BenchmarkPrice.date >= min_dt,
+                            BenchmarkPrice.date <= max_dt,
+                        ).delete(synchronize_session=False)
+                        db.session.bulk_insert_mappings(
+                            BenchmarkPrice,
+                            [
+                                {'ticker': ticker, 'date': dt, 'close_price': px}
+                                for dt, px in sorted(by_date.items())
+                            ],
+                        )
                         db.session.commit()
-                        stats['prices_updated'] += changed
+                        stats['prices_updated'] += len(by_date)
             except Exception as e:
                 db.session.rollback()
                 stats['errors_count'] += 1
