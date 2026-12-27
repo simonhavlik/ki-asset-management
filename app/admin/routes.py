@@ -60,7 +60,7 @@ def get_portfolio_performance(purchased_only=False):
         purchase_dates = {p.analysis_id: p.purchase_date for p in purchases}
     else:
         # Optimized: Fetch vote counts in single query instead of N+1
-        all_watchlist = Analysis.query.filter_by(status='On Watchlist').all()
+        all_watchlist = Analysis.query.filter(Analysis.status.in_(['On Watchlist', 'Portfolio'])).all()
         analysis_ids = [a.id for a in all_watchlist]
         vote_counts = get_vote_counts_for_analyses(analysis_ids)
         analyses = [a for a in all_watchlist if vote_counts.get(a.id, {'yes': 0, 'no': 0})['yes'] > vote_counts.get(a.id, {'yes': 0, 'no': 0})['no']]
@@ -210,7 +210,7 @@ def get_portfolio_series(purchased_only=False, years=1):
         purchase_dates = {p.analysis_id: p.purchase_date for p in purchases}
     else:
         # Optimized: Fetch vote counts in single query instead of N+1
-        all_watchlist = Analysis.query.filter_by(status='On Watchlist').all()
+        all_watchlist = Analysis.query.filter(Analysis.status.in_(['On Watchlist', 'Portfolio'])).all()
         analysis_ids = [a.id for a in all_watchlist]
         vote_counts = get_vote_counts_for_analyses(analysis_ids)
         analyses = [a for a in all_watchlist if vote_counts.get(a.id, {'yes': 0, 'no': 0})['yes'] > vote_counts.get(a.id, {'yes': 0, 'no': 0})['no']]
@@ -271,10 +271,13 @@ def get_portfolio_series(purchased_only=False, years=1):
         # Inception - from earliest entry
         start_date = analysis_entries[0]['entry_date']
     
-    # Create monthly date points
-    dates = pd.date_range(start=start_date, end=end_date, freq='MS')
+    # Create monthly date points, always ending at end_date so the current month is reflected
+    dates = list(pd.date_range(start=start_date, end=end_date, freq='MS'))
     if len(dates) < 3:
-        dates = pd.date_range(start=start_date, end=end_date, periods=6)
+        dates = list(pd.date_range(start=start_date, end=end_date, periods=6))
+    if dates and dates[-1].date() < end_date:
+        dates.append(pd.Timestamp(end_date))
+    dates = pd.DatetimeIndex(dates)
     
     portfolio_series = []
     date_labels = []
@@ -1583,10 +1586,13 @@ def _build_analyst_series(analyses_with_perf, years=None):
         # Inception - from earliest analysis
         start_date = sorted_analyses[0][0].analysis_date
     
-    # Create monthly date points
-    dates = pd.date_range(start=start_date, end=end_date, freq='MS')
+    # Create monthly date points, always ending at end_date so the current month is reflected
+    dates = list(pd.date_range(start=start_date, end=end_date, freq='MS'))
     if len(dates) < 3:
-        dates = pd.date_range(start=start_date, end=end_date, periods=6)
+        dates = list(pd.date_range(start=start_date, end=end_date, periods=6))
+    if dates and dates[-1].date() < end_date:
+        dates.append(pd.Timestamp(end_date))
+    dates = pd.DatetimeIndex(dates)
     
     analyst_series = []
     date_labels = []

@@ -159,7 +159,7 @@ def _progress_recorder(run_id):
 def _publish_results(run_type):
     # Retain old snapshots until each replacement is safely committed.
     from ..extensions import db
-    from ..models import RecalculationLog
+    from ..models import BenchmarkPrice, RecalculationLog
     from .neon_cache import (invalidate_all_public_cache, invalidate_board_cache,
                              warm_public_caches)
     from .overview_cache import save_overview_cache
@@ -178,13 +178,37 @@ def _publish_results(run_type):
              'calculations_updated': 0, 'errors_count': 0}
     try:
         end_date = date.today()
-        start_date = end_date - timedelta(days=1825)
+        full_start = end_date - timedelta(days=1825)
         for ticker in BENCHMARK_TICKERS:
             try:
+                latest_existing = (db.session.query(db.func.max(BenchmarkPrice.date))
+                                   .filter_by(ticker=ticker).scalar())
+                start_date = (latest_existing + timedelta(days=1)) if latest_existing else full_start
+                if start_date > end_date:
+                    continue
                 df = fetch_benchmark_prices(ticker, start_date, end_date)
                 if df is not None and not df.empty:
-                    stats['prices_updated'] += len(df)
+                    existing_dates = {
+                        d[0] for d in db.session.query(BenchmarkPrice.date)
+                        .filter_by(ticker=ticker).all()
+                    }
+                    added = 0
+                    for _, row in df.iterrows():
+                        price_date = row['Date'].date() if hasattr(row['Date'], 'date') else row['Date']
+                        if price_date in existing_dates:
+                            continue
+                        db.session.add(BenchmarkPrice(
+                            ticker=ticker,
+                            date=price_date,
+                            close_price=float(row['close_price']),
+                        ))
+                        existing_dates.add(price_date)
+                        added += 1
+                    if added:
+                        db.session.commit()
+                        stats['prices_updated'] += added
             except Exception as e:
+                db.session.rollback()
                 stats['errors_count'] += 1
                 logger.warning(f'Benchmark {ticker} refresh failed: {e}')
 

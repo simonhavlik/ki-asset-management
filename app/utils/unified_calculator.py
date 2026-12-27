@@ -143,7 +143,7 @@ class UnifiedDataCalculator:
         analyses = db.session.query(Analysis, Company).join(
             Company, Analysis.company_id == Company.id
         ).filter(
-            Analysis.status.in_(['On Watchlist', 'Neutral', 'Refused'])
+            Analysis.status.in_(['On Watchlist', 'Portfolio', 'Neutral', 'Refused'])
         ).all()
         
         result = []
@@ -337,6 +337,7 @@ class UnifiedDataCalculator:
             'analyses': {},
             'by_status': {
                 'On Watchlist': [],
+                'Portfolio': [],
                 'Neutral': [],
                 'Refused': []
             },
@@ -484,11 +485,13 @@ class UnifiedDataCalculator:
             return list(self._unified_data['analyses'].keys())
         
         elif view_name == 'approved_neutral':
-            return (self._unified_data['by_status'].get('On Watchlist', []) + 
+            return (self._unified_data['by_status'].get('On Watchlist', []) +
+                    self._unified_data['by_status'].get('Portfolio', []) +
                     self._unified_data['by_status'].get('Neutral', []))
         
         elif view_name == 'all_approved':
-            return self._unified_data['by_status'].get('On Watchlist', [])
+            return (self._unified_data['by_status'].get('On Watchlist', []) +
+                    self._unified_data['by_status'].get('Portfolio', []))
         
         elif view_name == 'board_approved':
             return self._unified_data['by_board_approval']
@@ -604,31 +607,24 @@ class UnifiedDataCalculator:
             # For 'all' series, use the earliest analysis date
             earliest_date = analyses_with_perf[0]['analysis_date']
         
-        # Generate monthly dates
+        # Generate monthly dates (strictly ascending; clamp day to month length)
+        import calendar
         dates = []
         current = earliest_date
+        anchor_day = earliest_date.day
         while current <= end_date:
             dates.append(current.isoformat())
             if current.month == 12:
-                current = current.replace(year=current.year + 1, month=1)
+                next_year, next_month = current.year + 1, 1
             else:
-                # Handle months with different days
-                next_month = current.month + 1
-                next_year = current.year
-                if next_month > 12:
-                    next_month = 1
-                    next_year += 1
-                try:
-                    current = current.replace(year=next_year, month=next_month)
-                except ValueError:
-                    # Handle end of month (e.g., Jan 31 -> Feb 28)
-                    current = current.replace(year=next_year, month=next_month, day=1)
-                    # Go to last day of previous month
-                    current = current - timedelta(days=1)
-                    current = current.replace(day=min(current.day, 28))
-        
+                next_year, next_month = current.year, current.month + 1
+            last_day = calendar.monthrange(next_year, next_month)[1]
+            current = date(next_year, next_month, min(anchor_day, last_day))
+
         if not dates:
             dates = [earliest_date.isoformat(), end_date.isoformat()]
+        elif dates[-1] < end_date.isoformat():
+            dates.append(end_date.isoformat())
         
         # Calculate portfolio series based on method
         portfolio_series = []
@@ -785,7 +781,7 @@ class UnifiedDataCalculator:
             ).filter(
                 analysis_analysts.c.user_id == user.id,
                 analysis_analysts.c.role == 'analyst',
-                Analysis.status == 'On Watchlist'
+                Analysis.status.in_(['On Watchlist', 'Portfolio'])
             ).count()
             
             rankings['top_board_approved'].append({
@@ -807,7 +803,7 @@ class UnifiedDataCalculator:
             ).filter(
                 analysis_analysts.c.user_id == user.id,
                 analysis_analysts.c.role == 'analyst',
-                Analysis.status.in_(['On Watchlist', 'Neutral', 'Refused'])
+                Analysis.status.in_(['On Watchlist', 'Portfolio', 'Neutral', 'Refused'])
             ).count()
             
             rankings['top_total'].append({

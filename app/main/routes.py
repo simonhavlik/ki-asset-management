@@ -134,8 +134,10 @@ def get_dashboard_stats(purchased_only=False):
         # Get total analyses count
         total_analyses = Analysis.query.count()
         
-        # Get approved analyses count (On Watchlist)
-        approved_analyses = Analysis.query.filter_by(status='On Watchlist').count()
+        # Get approved analyses count (On Watchlist + Portfolio)
+        approved_analyses = Analysis.query.filter(
+            Analysis.status.in_(['On Watchlist', 'Portfolio'])
+        ).count()
         
         # Get total meetings - count unique analysis dates (each date = one meeting)
         total_meetings = db.session.query(func.count(func.distinct(Analysis.analysis_date))).scalar() or 0
@@ -148,7 +150,9 @@ def get_dashboard_stats(purchased_only=False):
             approved_analysis_ids = list({p.analysis_id for p in purchases})
             earliest_date = min((p.purchase_date for p in purchases), default=None)
         else:
-            all_watchlist = Analysis.query.filter_by(status='On Watchlist').all()
+            all_watchlist = Analysis.query.filter(
+                Analysis.status.in_(['On Watchlist', 'Portfolio'])
+            ).all()
             vote_counts = get_vote_counts_for_analyses([a.id for a in all_watchlist])
             for analysis in all_watchlist:
                 votes = vote_counts.get(analysis.id, {'yes': 0, 'no': 0})
@@ -195,8 +199,14 @@ def get_dashboard_stats(purchased_only=False):
         benchmark_ftse = get_benchmark_return('VT', days_since_inception)  # FTSE All-World
         benchmark_eems = get_benchmark_return('EEMS', days_since_inception)  # Emerging Markets
         
-        # Calculate portfolio risk metrics
-        portfolio_metrics = calculate_portfolio_metrics(approved_analysis_ids, portfolio_return)
+        # Calculate portfolio risk metrics from the actual monthly time series
+        portfolio_metrics = calculate_portfolio_metrics(
+            approved_analysis_ids,
+            portfolio_return,
+            purchased_only=purchased_only,
+            benchmark_spy=benchmark_spy,
+            days_since_inception=days_since_inception,
+        )
         
         return {
             'total_users': total_users,
@@ -218,27 +228,19 @@ def get_dashboard_stats(purchased_only=False):
         raise
 
 
-def calculate_portfolio_metrics(approved_analysis_ids, portfolio_return):
+def calculate_portfolio_metrics(approved_analysis_ids, portfolio_return,
+                                purchased_only=False, benchmark_spy=None,
+                                days_since_inception=365):
     """
-    Calculate advanced portfolio risk metrics for institutional reporting.
-    
-    Args:
-        approved_analysis_ids: List of approved analysis IDs
-        portfolio_return: Overall portfolio return percentage
-        
-    Returns:
-        dict: Portfolio metrics including:
-            - max_drawdown: Maximum peak-to-trough decline
-            - volatility: Annualized volatility (standard deviation)
-            - beta: Portfolio beta relative to S&P 500
-            - alpha: Excess return over benchmark
-            - sharpe_ratio: Risk-adjusted return measure
-            - win_rate: Percentage of positions with positive returns
+    Calculate portfolio risk metrics from the monthly portfolio time series.
+
+    Uses time-series monthly returns (compoundable peak-to-trough drawdown,
+    annualised monthly volatility, covariance/variance beta vs SPY, and actual
+    excess return over SPY) instead of cross-sectional position dispersion.
     """
     try:
-        from ..models import Vote
         import math
-        
+
         if not approved_analysis_ids:
             return {
                 'max_drawdown': None,
@@ -248,25 +250,19 @@ def calculate_portfolio_metrics(approved_analysis_ids, portfolio_return):
                 'sharpe_ratio': None,
                 'win_rate': None
             }
-        
-        # Get all performance calculations for approved analyses
-        portfolio_returns = []
+
         winning_positions = 0
         total_positions = 0
-        
         for analysis_id in approved_analysis_ids:
             perf = PerformanceCalculation.query.filter_by(
                 analysis_id=analysis_id
             ).order_by(PerformanceCalculation.calculation_date.desc()).first()
-            
             if perf and perf.return_pct is not None:
-                ret = float(perf.return_pct)
-                portfolio_returns.append(ret)
                 total_positions += 1
-                if ret > 0:
+                if float(perf.return_pct) > 0:
                     winning_positions += 1
-        
-        if not portfolio_returns:
+
+        if total_positions == 0:
             return {
                 'max_drawdown': None,
                 'volatility': None,
@@ -275,70 +271,85 @@ def calculate_portfolio_metrics(approved_analysis_ids, portfolio_return):
                 'sharpe_ratio': None,
                 'win_rate': None
             }
-        
-        # Calculate win rate
-        win_rate = (winning_positions / total_positions * 100) if total_positions > 0 else None
-        
-        # Calculate volatility (simplified annualized standard deviation)
-        if len(portfolio_returns) > 1:
-            mean_return = sum(portfolio_returns) / len(portfolio_returns)
-            variance = sum((r - mean_return) ** 2 for r in portfolio_returns) / len(portfolio_returns)
-            # Annualize volatility (assuming monthly data, multiply by sqrt(12))
-            volatility = math.sqrt(variance) * math.sqrt(12)
-        else:
-            volatility = None
-        
-        # Calculate max drawdown (simplified from peak)
-        if portfolio_returns:
-            cumulative = []
-            running_total = 0
-            for ret in portfolio_returns:
-                running_total += ret
-                cumulative.append(running_total)
-            
-            peak = cumulative[0] if cumulative else 0
-            max_dd = 0
-            for value in cumulative:
-                if value > peak:
-                    peak = value
-                dd = peak - value
-                if dd > max_dd:
-                    max_dd = dd
-            max_drawdown = max_dd
-        else:
-            max_drawdown = None
-        
-        # Calculate alpha (excess return vs S&P 500)
-        # Using approximate S&P 500 return of 10% annually
-        spy_return = 10.0
-        alpha_spy = (portfolio_return - spy_return) if portfolio_return else None
-        
-        # Beta estimation (simplified - assume higher volatility = higher beta)
-        # In reality, this requires correlation analysis with market returns
-        if volatility:
-            # Rough estimate: beta ~ portfolio_vol / market_vol
-            # Market vol typically ~15-20%, but this is a simplified heuristic
-            market_vol = 16.0
-            beta = min(max(volatility / market_vol, 0.5), 2.0)  # Cap between 0.5 and 2.0
-        else:
-            beta = None
-        
-        # Sharpe ratio (simplified with risk-free rate ~3%)
-        risk_free_rate = 3.0
-        if portfolio_return and volatility:
-            sharpe_ratio = (portfolio_return - risk_free_rate) / volatility
-        else:
-            sharpe_ratio = None
-        
+
+        win_rate = (winning_positions / total_positions) * 100
+
+        # Build time-series risk metrics from the monthly portfolio series
+        max_drawdown = None
+        volatility = None
+        beta = None
+        sharpe_ratio = None
+
+        try:
+            from ..admin.routes import get_portfolio_series
+            series = get_portfolio_series(purchased_only=purchased_only, years=None)
+        except Exception:
+            series = None
+
+        port_vals = (series or {}).get('portfolio_series') or []
+        spy_vals = (series or {}).get('spy_series') or []
+
+        # Strip leading placeholder zeros before the first active priced position
+        first_active = next((i for i, v in enumerate(port_vals) if v != 0), None)
+        if first_active is not None:
+            start_idx = max(0, first_active - 1)
+            p_curve = [1.0 + float(v) / 100.0 for v in port_vals[start_idx:]]
+            s_curve = [1.0 + float(v) / 100.0 for v in spy_vals[start_idx:]] if len(spy_vals) == len(port_vals) else []
+
+            # Peak-to-trough max drawdown in %
+            peak = p_curve[0]
+            mdd = 0.0
+            for val in p_curve:
+                if val > peak:
+                    peak = val
+                if peak > 0:
+                    dd = ((peak - val) / peak) * 100.0
+                    if dd > mdd:
+                        mdd = dd
+            max_drawdown = mdd
+
+            # Monthly percentage returns for volatility, Sharpe, and beta
+            p_rets = [((p_curve[i] / p_curve[i - 1]) - 1.0) * 100.0
+                      for i in range(1, len(p_curve)) if p_curve[i - 1] > 0]
+            if len(p_rets) >= 2:
+                mean_p = sum(p_rets) / len(p_rets)
+                var_p = sum((r - mean_p) ** 2 for r in p_rets) / (len(p_rets) - 1)
+                volatility = math.sqrt(var_p) * math.sqrt(12)
+
+                if volatility and volatility > 0 and portfolio_return is not None:
+                    years = max((days_since_inception or 365) / 365.0, 0.25)
+                    if portfolio_return > -100:
+                        ann_ret = ((1.0 + portfolio_return / 100.0) ** (1.0 / years) - 1.0) * 100.0
+                    else:
+                        ann_ret = portfolio_return
+                    sharpe_ratio = (ann_ret - 3.0) / volatility
+
+            if len(s_curve) == len(p_curve) and len(p_rets) >= 3:
+                s_rets = [((s_curve[i] / s_curve[i - 1]) - 1.0) * 100.0
+                          for i in range(1, len(s_curve)) if s_curve[i - 1] > 0]
+                if len(s_rets) == len(p_rets):
+                    mean_p = sum(p_rets) / len(p_rets)
+                    mean_s = sum(s_rets) / len(s_rets)
+                    var_s = sum((r - mean_s) ** 2 for r in s_rets) / (len(s_rets) - 1)
+                    if var_s > 0:
+                        cov = sum((p - mean_p) * (s - mean_s) for p, s in zip(p_rets, s_rets)) / (len(p_rets) - 1)
+                        beta = cov / var_s
+
+        alpha_spy = (
+            (portfolio_return - benchmark_spy)
+            if (portfolio_return is not None and benchmark_spy is not None)
+            else None
+        )
+
         return {
-            'max_drawdown': round(max_drawdown, 2) if max_drawdown else None,
-            'volatility': round(volatility, 2) if volatility else None,
-            'beta': round(beta, 2) if beta else None,
+            'max_drawdown': round(max_drawdown, 2) if max_drawdown is not None else None,
+            'volatility': round(volatility, 2) if volatility is not None else None,
+            'beta': round(beta, 2) if beta is not None else None,
             'alpha_spy': round(alpha_spy, 2) if alpha_spy is not None else None,
-            'sharpe_ratio': round(sharpe_ratio, 2) if sharpe_ratio else None,
-            'win_rate': round(win_rate, 1) if win_rate else None
+            'sharpe_ratio': round(sharpe_ratio, 2) if sharpe_ratio is not None else None,
+            'win_rate': round(win_rate, 1) if win_rate is not None else None
         }
-        
+
     except Exception as e:
         current_app.logger.warning(f"Error calculating portfolio metrics: {e}")
         return {

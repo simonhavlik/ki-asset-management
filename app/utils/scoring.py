@@ -224,7 +224,7 @@ def _activity_rows(start: date | None, end: date | None) -> dict[int, dict]:
             User.full_name.label('full_name'),
             User.email.label('email'),
             func.count(func.distinct(Analysis.id)).label('total'),
-            func.sum(case((Analysis.status == 'On Watchlist', 1), else_=0)).label('approved'),
+            func.sum(case((Analysis.status.in_(('On Watchlist', 'Portfolio')), 1), else_=0)).label('approved'),
             # Distinct companies, not analyses: one analyst covering the same name
             # three times has still added one company to the portfolio.
             #
@@ -236,7 +236,7 @@ def _activity_rows(start: date | None, end: date | None) -> dict[int, dict]:
                 (or_(Analysis.is_in_portfolio.is_(True),
                      Analysis.portfolio_purchases.any()),
                  Analysis.company_id)))).label('portfolio_companies'),
-            func.count(func.distinct(case((Analysis.status == 'On Watchlist',
+            func.count(func.distinct(case((Analysis.status.in_(('On Watchlist', 'Portfolio')),
                                            Analysis.company_id)))).label('approved_companies'),
         )
         .select_from(Analysis)
