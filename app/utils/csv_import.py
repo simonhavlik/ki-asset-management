@@ -329,8 +329,10 @@ class CsvImporter:
                 db.session.flush()
             return company
         
-        # Check for existing company in database
-        company = Company.query.filter_by(name=name).first()
+        # Check for existing company in database (case/whitespace-insensitive)
+        company = Company.query.filter(
+            db.func.lower(db.func.trim(Company.name)) == name.strip().lower()
+        ).first()
         if company:
             # Update sector if provided
             if sector and not company.sector:

@@ -141,11 +141,16 @@ def _import_notion(uploaded_by=None):
             logger.error('Notion import failed: %s', stats.get('error'))
             return stats
 
-        changed = stats.get('created', 0) + stats.get('updated', 0)
+        pruned = 0
+        if not (stats.get('errors') or []):
+            pruned = _reconcile_notion_snapshot(csv_content)
+            stats['pruned'] = pruned
+
+        changed = stats.get('created', 0) + stats.get('updated', 0) + pruned
         logger.info(
-            'Notion import done: %s created, %s updated, %s skipped '
+            'Notion import done: %s created, %s updated, %s pruned, %s skipped '
             '(%s blank, %s unchanged), %s errors',
-            stats.get('created', 0), stats.get('updated', 0), stats.get('skipped', 0),
+            stats.get('created', 0), stats.get('updated', 0), pruned, stats.get('skipped', 0),
             stats.get('blank', 0), stats.get('unchanged', 0),
             len(stats.get('errors') or []),
         )
@@ -162,6 +167,109 @@ def _import_notion(uploaded_by=None):
     except Exception as e:  # noqa: BLE001 - a scheduled job must not crash the worker
         logger.exception('Notion import failed')
         return {'success': False, 'error': str(e), 'errors': []}
+
+
+def _reconcile_notion_snapshot(csv_content: str) -> int:
+    """Remove unreferenced analyses deleted/rescheduled in Notion (read-only mirror).
+
+    Safety rails:
+      - Never runs if the Notion snapshot looks truncated (<50% of current DB rows
+        when DB has >=10 rows).
+      - Never deletes an analysis referenced by PortfolioPurchase, Vote, or
+        PurchaseRecommendation.
+      - Deduplicates identical (company_name, analysis_date) rows, keeping the
+        row with references/comment or lowest ID.
+    """
+    import csv
+    import io
+    from collections import defaultdict
+    from datetime import date as _date
+    from ..extensions import db
+    from ..models import (Analysis, Company, PerformanceCalculation,
+                          PortfolioPurchase, PurchaseRecommendation, Vote,
+                          analysis_analysts)
+
+    def _parse_dt(raw: str):
+        s = (raw or '').strip()
+        if not s:
+            return None
+        try:
+            return _date.fromisoformat(s[:10])
+        except ValueError:
+            pass
+        for fmt in ('%B %d, %Y', '%b %d, %Y', '%d.%m.%Y', '%m/%d/%Y', '%Y/%m/%d'):
+            try:
+                return datetime.strptime(s, fmt).date()
+            except ValueError:
+                continue
+        return None
+
+    live_keys = set()
+    reader = csv.DictReader(io.StringIO(csv_content))
+    for row in reader:
+        name = (row.get('Company') or '').strip()
+        dt = _parse_dt(row.get('Date') or '')
+        if name and dt:
+            live_keys.add((name.lower(), dt))
+
+    if not live_keys:
+        return 0
+
+    all_rows = (db.session.query(Analysis, Company)
+                .join(Company, Analysis.company_id == Company.id)
+                .order_by(Analysis.id.asc())
+                .all())
+    if len(all_rows) >= 10 and len(live_keys) < len(all_rows) * 0.5:
+        logger.warning(
+            'Skipping Notion prune: live snapshot (%d) is <50%% of DB (%d)',
+            len(live_keys), len(all_rows),
+        )
+        return 0
+
+    protected = set()
+    for model in (PortfolioPurchase, Vote, PurchaseRecommendation):
+        protected.update(
+            aid for (aid,) in db.session.query(model.analysis_id).distinct().all()
+            if aid is not None
+        )
+
+    by_key = defaultdict(list)
+    to_delete = []
+    for analysis, company in all_rows:
+        key = ((company.name or '').strip().lower(), analysis.analysis_date)
+        if key not in live_keys:
+            if analysis.id not in protected:
+                to_delete.append(analysis)
+        else:
+            by_key[key].append(analysis)
+
+    for key, dupes in by_key.items():
+        if len(dupes) <= 1:
+            continue
+        # Keep protected or populated comment row first, then lowest id
+        dupes.sort(key=lambda a: (0 if a.id in protected else 1,
+                                  0 if (a.comment or '').strip() else 1,
+                                  a.id))
+        for extra in dupes[1:]:
+            if extra.id not in protected:
+                to_delete.append(extra)
+
+    if not to_delete:
+        return 0
+
+    del_ids = [a.id for a in to_delete]
+    db.session.execute(
+        analysis_analysts.delete().where(analysis_analysts.c.analysis_id.in_(del_ids))
+    )
+    PerformanceCalculation.query.filter(
+        PerformanceCalculation.analysis_id.in_(del_ids)
+    ).delete(synchronize_session=False)
+    for a in to_delete:
+        db.session.delete(a)
+    db.session.commit()
+    logger.info('Pruned %d orphaned/duplicate analyses absent from Notion: %s',
+                len(del_ids), del_ids)
+    return len(del_ids)
 
 
 def _invalidate_public_pages():

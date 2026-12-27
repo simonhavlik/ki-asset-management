@@ -83,3 +83,42 @@ def test_unified_calculator_includes_portfolio_status_and_monotonic_dates(app):
         dates = series['dates']
         assert dates == sorted(dates), f'Non-monotonic dates: {dates[:5]}'
         assert len(dates) == len(set(dates)), f'Duplicate dates: {dates[:5]}'
+
+
+def test_notion_reconcile_prunes_orphans_and_preserves_protected(app):
+    from app.models import Analysis, Company, PortfolioPurchase
+    from app.utils.notion_import import _reconcile_notion_snapshot
+
+    with app.app_context():
+        c1 = Company(name='Keep Co', ticker_symbol='KEEP')
+        c2 = Company(name='Removed Co', ticker_symbol='RMVD')
+        c3 = Company(name='Purchased Orphan', ticker_symbol='PURC')
+        db.session.add_all([c1, c2, c3])
+        db.session.flush()
+
+        a1 = Analysis(company_id=c1.id, analysis_date=date(2026, 11, 2), status='On Watchlist')
+        a1_dup = Analysis(company_id=c1.id, analysis_date=date(2026, 11, 2), status='To Be Announced')
+        a2 = Analysis(company_id=c2.id, analysis_date=date(2026, 11, 9), status='To Be Announced')
+        a3 = Analysis(company_id=c3.id, analysis_date=date(2026, 11, 16), status='Portfolio')
+        db.session.add_all([a1, a1_dup, a2, a3])
+        db.session.flush()
+        db.session.add(PortfolioPurchase(analysis_id=a3.id, purchase_date=date(2026, 11, 16), added_by=1))
+        db.session.commit()
+
+        # Build snapshot containing Keep Co (plus other existing rows so >=50% guard passes)
+        existing_rows = (db.session.query(Analysis, Company)
+                         .join(Company, Analysis.company_id == Company.id).all())
+        lines = ['Company,Date,Status']
+        for a, c in existing_rows:
+            if a.id in (a2.id, a3.id, a1_dup.id):
+                continue
+            lines.append(f'"{c.name}",{a.analysis_date.isoformat()},{a.status}')
+        csv_text = '\n'.join(lines) + '\n'
+
+        pruned = _reconcile_notion_snapshot(csv_text)
+        assert pruned == 2
+        assert db.session.get(Analysis, a1.id) is not None
+        assert db.session.get(Analysis, a1_dup.id) is None
+        assert db.session.get(Analysis, a2.id) is None
+        assert db.session.get(Analysis, a3.id) is not None
+
