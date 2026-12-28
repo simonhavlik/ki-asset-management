@@ -78,7 +78,8 @@ def portfolio_case():
         purchase = PortfolioPurchase(analysis_id=analysis.id, purchase_date=date.today() - timedelta(days=20), added_by=admin.id)
         db.session.add(purchase); db.session.commit()
         yield app, admin, member, purchase
-        ClubPortfolioSnapshot.query.filter(ClubPortfolioSnapshot.as_of >= date(2030, 1, 1)).delete()
+        for s in ClubPortfolioSnapshot.query.filter(ClubPortfolioSnapshot.as_of >= date(2030, 1, 1)).all():
+            db.session.delete(s)
         PortfolioPurchaseCosts.query.filter_by(purchase_id=purchase.id).delete()
         db.session.delete(purchase); db.session.delete(analysis); db.session.delete(company)
         ActivityLog.query.filter(ActivityLog.user_id.in_([admin.id, member.id])).delete()
@@ -130,3 +131,44 @@ def test_only_admins_upload(portfolio_case):
                                 content_type='multipart/form-data')
     assert r.status_code in (302, 403)
     assert ClubPortfolioSnapshot.query.filter(ClubPortfolioSnapshot.as_of >= date(2030, 1, 1)).count() == 0
+
+
+def test_latest_snapshot_marks_to_market_while_history_stays_frozen(portfolio_case):
+    import json
+    from app.models import CalculationSnapshot, StockPrice
+    from app.utils.club_portfolio import LIVE_QUOTES_KEY, snapshot_view
+
+    app, admin, member, purchase = portfolio_case
+    with app.app_context():
+        import_snapshot(parse_workbook(workbook(as_of='01.02.2030', cash=1000), use_llm=False), 'a.xlsx', admin.id)
+        import_snapshot(parse_workbook(workbook(as_of='01.03.2030', cash=1000), use_llm=False), 'b.xlsx', admin.id)
+
+        comp = Company.query.filter_by(ticker_symbol='TSTA').first()
+        db.session.add(StockPrice(company_id=comp.id, date=date(2030, 3, 15), close_price=9.0))
+        row = db.session.get(CalculationSnapshot, LIVE_QUOTES_KEY) or CalculationSnapshot(key=LIVE_QUOTES_KEY)
+        row.payload = json.dumps({
+            'quotes': {'TSTB': {'price': 12.0, 'date': '2030-03-16'}},
+            'fx': {'USD': 22.0, 'EUR': 26.0},
+            'fx_date': '2030-03-16',
+        })
+        db.session.add(row)
+        db.session.commit()
+
+        latest, prev, _dates = snapshot_view()
+        assert latest.prices_as_of == date(2030, 3, 16)
+        by_t = {p.ticker: p for p in latest.positions}
+        assert float(by_t['TSTA'].market_price) == 9.0
+        assert float(by_t['TSTA'].market_value_czk) == pytest.approx(10 * 9.0 * 22.0)
+        assert float(by_t['TSTB'].market_price) == 12.0
+        assert float(by_t['TSTB'].market_value_czk) == pytest.approx(4 * 12.0 * 26.0)
+        assert latest.nav_czk == pytest.approx(1000 + 1980 + 1248)
+
+        # Historical snapshot remains frozen at workbook values
+        hist, _, _ = snapshot_view(date(2030, 2, 1))
+        assert hist.prices_as_of is None
+        assert hist.nav_czk == 3000
+
+        # Cleanup
+        StockPrice.query.filter(StockPrice.company_id == comp.id, StockPrice.date == date(2030, 3, 15)).delete()
+        CalculationSnapshot.query.filter_by(key=LIVE_QUOTES_KEY).delete()
+        db.session.commit()

@@ -210,6 +210,12 @@ def _publish_results(run_type):
                 stats['errors_count'] += 1
                 logger.warning(f'Benchmark {ticker} refresh failed: {e}')
 
+        try:
+            from .club_portfolio import refresh_club_portfolio_prices
+            refresh_club_portfolio_prices()
+        except Exception as e:
+            logger.warning(f'Club portfolio live price refresh failed: {e}')
+
         # Compute FIRST, destroy nothing until the new data is safely saved.
         #
         # The refresh used to invalidate the caches up front, then recompute.

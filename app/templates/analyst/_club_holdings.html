@@ -2,7 +2,7 @@
 {% macro czk(v) %}{{ '{:,.0f}'.format(v|float).replace(',', ' ') }}{% endmacro %}
 <section class="club-holdings" id="club-holdings" aria-labelledby="club-holdings-title">
   <div class="results-section-head">
-    <h2 id="club-holdings-title"><span data-i18n="holdings.title">Club holdings</span>{% if holdings %} <small>{{ holdings.as_of.strftime('%d.%m.%Y') }}</small>{% endif %}</h2>
+    <h2 id="club-holdings-title"><span data-i18n="holdings.title">Club holdings</span>{% if holdings %} <small>{{ holdings.as_of.strftime('%d.%m.%Y') }}{% if holdings.prices_as_of %} · <span data-i18n="holdings.prices_as_of">prices</span> {{ holdings.prices_as_of.strftime('%d.%m.%Y') }}{% endif %}</small>{% endif %}</h2>
     <div class="club-holdings-tools">
       {% if holdings_dates|length > 1 %}
       <form method="get" action="{{ url_for('analyst.overview') }}">
@@ -69,7 +69,7 @@
       </tbody>
     </table>
   </div>
-  <p class="results-footnote"><span data-i18n="holdings.footnote">Purchase price is the broker's average cost in local currency; CZK values use the workbook's FX rates.</span>{% if holdings.fx %} {% for k, v in holdings.fx|dictsort %}{{ k }}/CZK {{ '%.3f'|format(v) }}{{ ' · ' if not loop.last }}{% endfor %}{% endif %}</p>
+  <p class="results-footnote">{% if holdings.prices_as_of %}<span data-i18n="holdings.footnote_live">Purchase price is the broker's average cost in local currency; market prices and FX rates are marked to market from the latest central refresh.</span>{% else %}<span data-i18n="holdings.footnote">Purchase price is the broker's average cost in local currency; CZK values use the workbook's FX rates.</span>{% endif %}{% if holdings.fx %} {% for k, v in holdings.fx|dictsort %}{{ k }}/CZK {{ '%.3f'|format(v) }}{{ ' · ' if not loop.last }}{% endfor %}{% endif %}</p>
   {% else %}
   <p class="overview-empty" data-i18n="holdings.empty">No portfolio export uploaded yet.</p>
   {% endif %}
