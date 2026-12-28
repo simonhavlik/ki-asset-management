@@ -102,11 +102,20 @@ def get_cached_overview_data(filter_type: str) -> Optional[Dict[str, Any]]:
 
 
 def _serialize_for_json(obj):
-    """Recursively convert datetime objects to ISO format strings."""
+    """Recursively convert datetime/Decimal and non-finite floats (NaN/Inf) for PostgreSQL JSON."""
+    import math
+    from decimal import Decimal
     if isinstance(obj, dict):
         return {k: _serialize_for_json(v) for k, v in obj.items()}
     elif isinstance(obj, list):
         return [_serialize_for_json(item) for item in obj]
+    elif isinstance(obj, bool):
+        return obj
+    elif isinstance(obj, Decimal):
+        val = float(obj)
+        return val if math.isfinite(val) else None
+    elif isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
     elif isinstance(obj, datetime):
         return obj.isoformat()
     elif hasattr(obj, 'isoformat'):  # date objects
