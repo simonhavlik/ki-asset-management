@@ -540,9 +540,12 @@ class UnifiedDataCalculator:
             
             perf = analysis_data.get('performance')
             if perf:
-                # Ensure values are float (not Decimal)
+                # Ensure values are finite floats (skip NaN/Inf so one bad quote never poisons the average)
+                import math as _math
                 ret = float(perf['return_pct'])
                 annualized = float(perf['annualized_return'])
+                if not (_math.isfinite(ret) and _math.isfinite(annualized)):
+                    continue
                 total_return += ret
                 annualized_return += annualized
                 count += 1
