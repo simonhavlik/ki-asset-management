@@ -231,18 +231,32 @@ class UnifiedDataCalculator:
                     # Optimized: Only fetch date column to reduce memory and network usage
                     existing_dates = {d[0] for d in db.session.query(StockPrice.date).filter_by(company_id=company.id).all()}
                     
-                    # Insert new records
+                    # Insert new records (skip NaN/non-positive prices from upstream)
+                    import math as _math
                     new_records = 0
                     for _, row in df.iterrows():
                         price_date = row['Date'].date() if hasattr(row['Date'], 'date') else row['Date']
+                        try:
+                            px = float(row['close_price'])
+                        except (TypeError, ValueError):
+                            continue
+                        if not (_math.isfinite(px) and px > 0):
+                            continue
+                        vol = row.get('volume')
+                        if vol is not None:
+                            try:
+                                vol = int(vol) if _math.isfinite(float(vol)) else None
+                            except (TypeError, ValueError):
+                                vol = None
                         if price_date not in existing_dates:
                             sp = StockPrice(
                                 company_id=company.id,
                                 date=price_date,
-                                close_price=float(row['close_price']),
-                                volume=row.get('volume')
+                                close_price=px,
+                                volume=vol
                             )
                             db.session.add(sp)
+                            existing_dates.add(price_date)
                             new_records += 1
                     
                     if new_records > 0:

@@ -280,16 +280,29 @@ def update_prices_for_company(company: Company, force: bool = False) -> int:
         logger.warning(f"No price data fetched for {company.name} ({company.ticker_symbol})")
         return 0
     
+    import math as _math
     new_records = 0
     for _, row in df.iterrows():
         price_date = row['Date'].date() if hasattr(row['Date'], 'date') else row['Date']
         if price_date in existing_dates and not force:
             continue
+        try:
+            px = float(row['close_price'])
+        except (TypeError, ValueError):
+            continue
+        if not (_math.isfinite(px) and px > 0):
+            continue
+        vol = row.get('volume')
+        if vol is not None:
+            try:
+                vol = int(vol) if _math.isfinite(float(vol)) else None
+            except (TypeError, ValueError):
+                vol = None
         sp = StockPrice(
             company_id=company.id,
             date=price_date,
-            close_price=row['close_price'],
-            volume=row.get('volume')
+            close_price=px,
+            volume=vol
         )
         db.session.add(sp)
         new_records += 1
