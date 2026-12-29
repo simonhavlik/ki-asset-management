@@ -1438,8 +1438,8 @@ def _slide_divider(prs, kicker, title, sub):
 
 # ------------------------------------------------------------------
 # Live book - from the club's Portfolio tracker (Patria broker export)
-# The tracker file ships with the repo (app/utils/data/portfolio_tracker.xlsx);
-# KI_TRACKER_PATH can point at a fresher export.
+# Kept out of git; supply locally at app/utils/data/portfolio_tracker.xlsx
+# or point KI_TRACKER_PATH at an export file.
 # ------------------------------------------------------------------
 
 def _tracker_path() -> str:

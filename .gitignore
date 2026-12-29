@@ -185,3 +185,7 @@ package-lock.json
 # DB dumps (contain user data - never commit)
 neon_kiam_*.dump
 neon_kiam_*.sql
+
+# Club brokerage exports (contain account numbers and positions - never commit)
+app/utils/data/*.xlsx
+app/utils/data/*.xls

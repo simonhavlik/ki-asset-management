@@ -12,7 +12,7 @@ sys.modules["log_buffer"] = mod
 spec.loader.exec_module(mod)
 
 # 1. redaction
-sample = ("creating app: db=postgresql://kiam:REDACTED@203.0.113.10:5432/kiam "
+sample = ("creating app: db=postgresql://appuser:PASSWORD@203.0.113.10:5432/appdb "
           "NOTION_API_KEY=ntn_abc123XYZ key=cfut_deadbeef Header: Bearer abc.def.ghi")
 red = mod.redact(sample)
 print("redacted:", red)
@@ -20,7 +20,7 @@ assert "PASSWORD" not in red, "db password leaked"
 assert "ntn_abc123XYZ" not in red, "notion key leaked"
 assert "cfut_deadbeef" not in red, "cloudflare token leaked"
 assert "abc.def.ghi" not in red, "bearer token leaked"
-assert "kiam:" in red and "@203.0.113.10" in red, "host should survive"
+assert "appuser:" in red and "@203.0.113.10" in red, "host should survive"
 
 # 2. filters (real logger names, like production)
 buf = mod.RingBufferHandler(capacity=50)
