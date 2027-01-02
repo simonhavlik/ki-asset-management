@@ -128,6 +128,19 @@ def claim_placeholder_for_registration(email, full_name):
     """Registration first: return the placeholder this new address should take over."""
     if not email.lower().endswith('@' + CLUB_DOMAIN):
         return None
+    # Deterministic check first: exact email match on an existing Notion/analyst placeholder
+    try:
+        from .member_roster import auto_resolve_unassigned_votes, upsert_alias
+        placeholders = placeholder_pool()
+        exact = next((u for u in placeholders if (u.email or '').lower() == email.lower()), None)
+        if exact is not None:
+            if full_name and (not exact.full_name or len(exact.full_name.split()) < len(full_name.split())):
+                exact.full_name = full_name.strip()
+            upsert_alias(exact.id, 'email', email, verified=True, confidence=1.0, source='ki_email')
+            auto_resolve_unassigned_votes(exact)
+            return exact
+    except Exception:
+        logger.exception('Exact email placeholder check failed during registration')
     try:
         placeholder, reason = decide(full_name, email, placeholder_pool())
     except Exception:
@@ -140,6 +153,13 @@ def claim_placeholder_for_registration(email, full_name):
     placeholder.email = email
     db.session.add(ActivityLog(user_id=placeholder.id, action='account_linked',
                                details=f'registration {email} took over placeholder {previous}: {reason}'))
+    try:
+        from .member_roster import auto_resolve_unassigned_votes, upsert_alias
+        upsert_alias(placeholder.id, 'email', email, verified=True, confidence=1.0, source='ki_email')
+        upsert_alias(placeholder.id, 'email', previous, verified=True, confidence=1.0, source='ki_email')
+        auto_resolve_unassigned_votes(placeholder)
+    except Exception:
+        logger.exception('Could not resolve unassigned votes after registration link')
     logger.info('Registration linked to an existing analyst placeholder')
     return placeholder
 

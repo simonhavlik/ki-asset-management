@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "KI AM Meet Voter",
+  "version": "1.0.0",
+  "description": "Count Google Meet raised hands across Buy, Watchlist, and Not interested rounds and sync directly to KI Asset Management.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ki-am-meet-voter@klubinvestoru.com",
+      "strict_min_version": "109.0"
+    }
+  },
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://am.klubinvestoru.com/*",
+    "https://ki.havliksimon.eu/*",
+    "http://127.0.0.1:5001/*",
+    "http://localhost:5001/*"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "KI AM Meet Voter",
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://meet.google.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

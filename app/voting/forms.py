@@ -29,6 +29,15 @@ class SuggestForm(FlaskForm):
     hot = BooleanField()
 
 
+class StartVoteForm(FlaskForm):
+    """Admin quick-start form for today's scheduled analysis or any past stock."""
+    analysis_id = IntegerField(validators=[Optional()])
+    stock = StringField(validators=[Optional(), Length(max=120)])
+    days = IntegerField(default=14, validators=[Optional(), NumberRange(min=1, max=30)])
+    rationale = TextAreaField(validators=[Optional(), Length(max=2000)])
+    hot = BooleanField()
+
+
 class EditRecommendationForm(FlaskForm):
     rationale = TextAreaField(validators=[Optional(), Length(max=2000)])
 
@@ -42,7 +51,17 @@ class ExtendForm(FlaskForm):
 
 
 class BallotForm(FlaskForm):
-    vote = SelectField(choices=[('yes', 'Yes'), ('no', 'No'), ('remove', 'Remove')], validators=[InputRequired()])
+    vote = SelectField(
+        choices=[
+            ('buy', 'Buy'),
+            ('watchlist', 'Watchlist'),
+            ('not_interested', 'Not interested'),
+            ('yes', 'Yes'),
+            ('no', 'No'),
+            ('remove', 'Remove'),
+        ],
+        validators=[InputRequired()],
+    )
 
 
 class EligibilityForm(FlaskForm):

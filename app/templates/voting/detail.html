@@ -1,11 +1,151 @@
 {% extends 'base.html' %}{% from 'voting/_labels.html' import label %}{% block default_lang %}cs{% endblock %}
 {% block title %}{{ p.company_name }} – Hlasování{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static',filename='css/voting.css',v='20261214d') }}">{% endblock %}
-{% block content %}<div class="voting-page voting-detail"><a href="{{ url_for('voting.index' if is_active else 'voting.history') }}" data-i18n="voting.back">← Back to voting</a>
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static',filename='css/voting.css',v='20270102a') }}">{% endblock %}
+{% block content %}<div class="voting-page voting-detail">
+<div class="voting-detail-top">
+  <a href="{{ url_for('voting.index' if is_active else 'voting.history') }}" data-i18n="voting.back">← Back to voting</a>
+  {% if not p.is_legacy %}
+  <div class="voting-share-pill">
+    <span data-i18n="voting.share_link_label">No-login voting link:</span>
+    <input type="text" readonly value="{{ share_public_url }}" aria-label="Shareable voting link" onclick="this.select()">
+    <button type="button" data-copy-link="{{ share_public_url }}"><i class="bi bi-link-45deg" aria-hidden="true"></i> <span data-i18n="voting.copy_link">Copy link</span></button>
+  </div>
+  {% endif %}
+</div>
 {% if notice %}<div class="alert alert-success">{{ label(notice) }}</div>{% endif %}
-{% if text_saved %}<p class="attachment-success" role="status" data-i18n="voting.text_saved">Proposal text saved.</p>{% endif %}
-{# The same compact row as the list, with every comment instead of the newest two. #}
+{% if text_saved %}<p class="attachment-success" role="status" data-i18n="voting.text_saved">Notes saved.</p>{% endif %}
+
+{# Same compact row as the list, with every comment visible. #}
 <div data-ballot-list>{% with on_detail=true, comment_limit=0 %}{% include 'voting/_proposals.html' %}{% endwith %}</div>
-<p class="voting-rule"><span data-i18n="voting.window_start">Current validity started</span>: {{ local_time(p.window_started_at) }} · <span data-i18n="voting.created_at">Created</span>: {{ local_time(p.created_at) }} · {% if p.eligibility_mode=='opportunity' %}<span data-i18n="voting.opportunity_rule">Opportunity: proposed outside the eligibility rule.</span>{% if p.analysis_id %} <span data-i18n="voting.board_at_creation">Board approval for this window</span>: {{ p.board_yes }} / {{ p.board_no }}{% endif %}{% elif p.eligibility_mode=='board' %}<span data-i18n="voting.board_at_creation">Board approval for this window</span>: {{ p.board_yes }} / {{ p.board_no }}{% else %}<span data-i18n="voting.approved_at_creation">Created under the approved-status condition.</span>{% endif %}</p>
+
+{% if not p.is_legacy %}
+<section class="voting-roster-section" id="voter-roster" data-proposal-id="{{ p.id }}">
+  <div class="voting-section-head">
+    <h2><span data-i18n="voting.who_voted">Who voted</span> <small>{{ breakdown.counts.buy + breakdown.counts.watchlist + breakdown.counts.not_interested }} / {{ breakdown.counts.buy + breakdown.counts.watchlist + breakdown.counts.not_interested + breakdown.counts.neutral }}</small></h2>
+    {% if can_administer and not is_active %}
+    <form method="post" action="{{ url_for('voting.reopen_vote', proposal_id=p.id) }}" class="voting-inline-start">
+      {{ csrf_form.csrf_token }}
+      <button type="submit" class="btn btn-sm btn-outline-success" data-i18n="voting.reopen_vote">Reopen (14 days)</button>
+    </form>
+    {% endif %}
+  </div>
+
+  {% if can_administer and breakdown.unassigned %}
+  <div class="voting-unassigned-box" data-unassigned-box>
+    <strong data-i18n="voting.unassigned_heading">Unassigned or flagged voters — attach once and KI AM remembers forever:</strong>
+    <ul>
+      {% for u in breakdown.unassigned %}
+      <li data-unassigned-row="{{ u.unassigned_id }}">
+        <span class="voter-chip choice-{{ u.choice }}">{{ u.choice|replace('_', ' ') }}</span>
+        <strong>{{ u.raw_name }}</strong>
+        {% if u.raw_email %}<small>{{ u.raw_email }}</small>{% endif %}
+        <span class="voter-src">{{ u.source }}{% if u.status == 'flagged' %} · ⚑{% elif u.status == 'pending_ai' %} · AI…{% endif %}</span>
+        <form method="post" action="{{ url_for('voting.resolve_unassigned', unassigned_id=u.unassigned_id) }}" class="voting-assign-form" data-assign-form>
+          {{ csrf_form.csrf_token }}
+          <select name="user_id" required>
+            <option value="" data-i18n="voting.pick_member">Pick KI member…</option>
+            {% for m in roster %}
+            <option value="{{ m.user_id }}" {% if u.suggested_user_id == m.user_id %}selected{% endif %}>{{ m.full_name }}{% if m.is_retired %} (retired){% endif %} · {{ m.masked_email }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn btn-sm btn-success" data-i18n="voting.attach_member">Attach</button>
+        </form>
+        <form method="post" action="{{ url_for('voting.delete_unassigned', unassigned_id=u.unassigned_id) }}" class="voting-inline-start" data-confirm="voting.unassigned_delete_confirm" data-confirm-text="Remove this unassigned entry?">
+          {{ csrf_form.csrf_token }}
+          <button type="submit" class="ballot-remove" title="Remove">×</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <div class="voting-roster-grid" data-roster-grid>
+    {% for key, title_key, css in [('buy', 'buy', 'buy'), ('watchlist', 'watchlist', 'watchlist'), ('not_interested', 'not_interested', 'no'), ('neutral', 'neutral', 'neutral')] %}
+    <div class="voting-roster-col col-{{ css }}">
+      <h3>{{ label(title_key) }} <small>{{ breakdown.groups[key]|length }}</small></h3>
+      <ul>
+        {% for v in breakdown.groups[key] %}
+        <li class="{{ 'is-unassigned' if not v.assigned else '' }}">
+          <span class="voter-name">{{ v.full_name }}</span>
+          <span class="voter-meta">
+            {% if not v.assigned %}<em data-i18n="voting.unassigned_short">unassigned</em>{% endif %}
+            {% if v.source and v.source != 'web' %}<small>{{ v.source|replace('_', ' ') }}</small>{% endif %}
+          </span>
+        </li>
+        {% else %}
+        <li class="voter-empty">—</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+{% if can_administer %}
+<section class="voting-capture-section" id="meeting-capture">
+  <div class="voting-section-head">
+    <h2><i class="bi bi-camera" aria-hidden="true"></i> <span data-i18n="voting.screenshot_title">Import Google Meet screenshots</span></h2>
+    <div class="voting-mode-switch" role="tablist">
+      <button type="button" class="active" data-ss-mode="auto" data-i18n="voting.ss_mode_auto">Auto-detect rounds</button>
+      <button type="button" data-ss-mode="slots" data-i18n="voting.ss_mode_slots">By round (1·2·3)</button>
+    </div>
+  </div>
+  <p class="voting-rule" style="margin-bottom:8px" data-i18n="voting.screenshot_help">Drop, select, or paste (Cmd/Ctrl+V) screenshots from any OS. AI reads timestamps, groups multi-screenshot rounds (1. Buy → 2. Watchlist → 3. Not interested), applies overrides, marks non-voters Neutral, and fills in asynchronously without slowing you down.</p>
+
+  <form class="voting-ss-form" data-screenshot-form action="{{ url_for('voting.upload_screenshots', proposal_id=p.id) }}" method="post" enctype="multipart/form-data">
+    {{ csrf_form.csrf_token }}
+    <div class="voting-dropzone" data-ss-panel="auto" data-dropzone tabindex="0">
+      <input type="file" name="files" accept="image/*" multiple hidden data-ss-input="auto">
+      <i class="bi bi-images" aria-hidden="true"></i>
+      <span data-i18n="voting.ss_drop_auto">Drop screenshots here, click to browse, or press Cmd/Ctrl+V to paste</span>
+      <small data-ss-file-list="auto"></small>
+    </div>
+    <div class="voting-slot-grid" data-ss-panel="slots" hidden>
+      <label class="voting-slot slot-buy" data-slot-drop="buy">
+        <strong data-i18n="voting.round_1_buy">1. Buy</strong>
+        <input type="file" name="files_buy" accept="image/*" multiple>
+        <small data-ss-file-list="buy"></small>
+      </label>
+      <label class="voting-slot slot-watch" data-slot-drop="watchlist">
+        <strong data-i18n="voting.round_2_watchlist">2. Watchlist</strong>
+        <input type="file" name="files_watchlist" accept="image/*" multiple>
+        <small data-ss-file-list="watchlist"></small>
+      </label>
+      <label class="voting-slot slot-no" data-slot-drop="not_interested">
+        <strong data-i18n="voting.round_3_pass">3. Not interested</strong>
+        <input type="file" name="files_not_interested" accept="image/*" multiple>
+        <small data-ss-file-list="not_interested"></small>
+      </label>
+    </div>
+    <div class="voting-ss-actions">
+      <button type="submit" class="btn btn-sm btn-success" data-ss-submit><i class="bi bi-magic" aria-hidden="true"></i> <span data-i18n="voting.ss_process">Analyze screenshots</span></button>
+      <span class="voting-ss-status" data-ss-status role="status" aria-live="polite"></span>
+    </div>
+  </form>
+
+  {% if batches %}
+  <details class="voting-batches">
+    <summary data-i18n="voting.recent_imports">Recent screenshot imports ({{ batches|length }})</summary>
+    <ul>
+      {% for b in batches %}
+      <li data-batch-id="{{ b.id }}" data-batch-status="{{ b.status }}">
+        <time>{{ local_time(b.created_at) }}</time>
+        <span class="batch-pill status-{{ b.status }}">{{ b.status }}</span>
+        {% if b.error_message %}<span class="batch-err">{{ b.error_message }}</span>
+        {% elif b.summary and b.summary.round_counts %}
+          <span>Buy {{ b.summary.round_counts.buy }} · Watchlist {{ b.summary.round_counts.watchlist }} · Pass {{ b.summary.round_counts.not_interested }} · Present {{ b.summary.round_counts.attendees }}</span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+{% endif %}
+
+<p class="voting-rule"><span data-i18n="voting.window_start">Current validity started</span>: {{ local_time(p.window_started_at) }} · <span data-i18n="voting.created_at">Created</span>: {{ local_time(p.created_at) }} · {% if p.eligibility_mode=='opportunity' %}<span data-i18n="voting.opportunity_rule">Opportunity: proposed outside the eligibility rule.</span>{% if p.analysis_id %} <span data-i18n="voting.board_at_creation">Board approval for this window</span>: {{ p.board_yes }} / {{ p.board_no }}{% endif %}{% elif p.eligibility_mode=='board' %}<span data-i18n="voting.board_at_creation">Board approval for this window</span>: {{ p.board_yes }} / {{ p.board_no }}{% elif p.eligibility_mode=='decision' %}<span data-i18n="voting.decision_created">Portfolio decision vote (Buy / Watchlist / Not interested).</span>{% else %}<span data-i18n="voting.approved_at_creation">Created under the approved-status condition.</span>{% endif %}</p>
 {% include 'voting/_attachments.html' %}
-<h2 data-i18n="voting.event_history">Proposal history</h2><ol class="voting-events">{% for e in events %}<li><time>{{ local_time(e.created_at) }}</time><strong>{{ e.actor.full_name or e.actor.email.split('@')[0] }}</strong> {{ label(e.kind) }}{% if e.kind=='ballot' %} · {% if e.details.vote is sameas true %}<span data-i18n="voting.for">For</span>{% elif e.details.vote is sameas false %}<span data-i18n="voting.against">Against</span>{% else %}<span data-i18n="voting.vote_removed">Vote removed</span>{% endif %}{% elif e.kind=='hot_sent' %} · {{ e.details.recipients }}{% elif e.kind in ('attachment_added','attachment_removed') %} · {{ e.details.filename }}{% elif e.kind=='renewed' %}<span><span data-i18n="voting.previous_window">Previous window</span>: {{ local_time(e.details.previous_start) }} – {{ local_time(e.details.previous_expiry) }}</span> · {{ e.details.carried_yes }} / {{ e.details.carried_no }} <span data-i18n="voting.carried_votes">votes retained</span> · {{ local_time(e.details.expires_at) }}{% elif e.details.expires_at %} · {{ local_time(e.details.expires_at) }}{% endif %}</li>{% endfor %}</ol></div><script defer src="{{ url_for('static',filename='js/voting.js',v='20261214d') }}"></script>{% endblock %}
+<h2 data-i18n="voting.event_history">Vote history</h2><ol class="voting-events">{% for e in events %}<li><time>{{ local_time(e.created_at) }}</time><strong>{{ e.actor.full_name or e.actor.email.split('@')[0] }}</strong> {{ label(e.kind) }}{% if e.kind=='ballot' %} · {% if e.details.choice %}{{ e.details.choice|replace('_', ' ') }}{% elif e.details.vote is sameas true %}<span data-i18n="voting.for">For</span>{% elif e.details.vote is sameas false %}<span data-i18n="voting.against">Against</span>{% else %}<span data-i18n="voting.vote_removed">Vote removed</span>{% endif %}{% elif e.kind=='hot_sent' %} · {{ e.details.recipients }}{% elif e.kind in ('attachment_added','attachment_removed') %} · {{ e.details.filename }}{% elif e.kind=='renewed' %}<span><span data-i18n="voting.previous_window">Previous window</span>: {{ local_time(e.details.previous_start) }} – {{ local_time(e.details.previous_expiry) }}</span> · {{ e.details.carried_yes }} / {{ e.details.carried_no }} <span data-i18n="voting.carried_votes">votes retained</span> · {{ local_time(e.details.expires_at) }}{% elif e.details.expires_at %} · {{ local_time(e.details.expires_at) }}{% endif %}</li>{% endfor %}</ol>
+</div><script defer src="{{ url_for('static',filename='js/voting.js',v='20270102a') }}"></script>{% endblock %}

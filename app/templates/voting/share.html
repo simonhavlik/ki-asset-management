@@ -1,0 +1,103 @@
+{% extends 'base.html' %}
+{% block default_lang %}cs{% endblock %}
+{% block title %}{{ p.company_name }} – Hlasování KI AM{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static',filename='css/voting.css',v='20270102a') }}">{% endblock %}
+{% block content %}
+<div class="voting-page voting-share-page" data-share-ballot data-vote-url="{{ url_for('voting.share_vote', token=p.share_token) }}" data-state-url="{{ url_for('voting.share_state', token=p.share_token) }}" data-logged-in="{{ '1' if current_user.is_authenticated else '0' }}" data-csrf="{{ csrf_token() }}">
+  <article class="share-card">
+    <header class="share-head">
+      <div>
+        <span class="voting-kicker">KI AM / <span data-i18n="voting.club">Analyst team</span></span>
+        <h1>{{ p.company_name }} {% if p.ticker and p.ticker != '—' %}<small>{{ p.ticker }}</small>{% endif %}</h1>
+      </div>
+      <div class="share-status">
+        {% if is_open %}
+        <span class="share-open-badge" data-i18n="voting.open_until">Open until</span> <time>{{ expires_local }}</time>
+        {% else %}
+        <span class="share-closed-badge" data-i18n="voting.closed_state">Closed</span>
+        {% endif %}
+      </div>
+    </header>
+
+    {% if p.rationale %}<p class="share-rationale">{{ p.rationale }}</p>{% endif %}
+
+    <div class="share-tally" data-share-tally>
+      <div><strong class="buy" data-count="buy">{{ counts.buy }}</strong><span data-i18n="voting.buy">Buy</span></div>
+      <div><strong class="watchlist" data-count="watchlist">{{ counts.watchlist }}</strong><span data-i18n="voting.watchlist">Watchlist</span></div>
+      <div><strong class="no" data-count="not_interested">{{ counts.not_interested }}</strong><span data-i18n="voting.not_interested">Not interested</span></div>
+      <div{% if not counts.neutral %} hidden{% endif %} data-neutral-box><strong class="neutral" data-count="neutral">{{ counts.neutral }}</strong><span data-i18n="voting.neutral">Neutral</span></div>
+    </div>
+
+    {% if is_open %}
+    <form class="share-form" data-share-form>
+      <div class="share-whoami" data-whoami-bar>
+        {% if current_user.is_authenticated %}
+        <span data-i18n="voting.voting_as">Voting as</span> <strong>{{ current_member_name }}</strong>
+        {% if current_choice %}<span class="share-current-choice" data-current-choice-pill>· <span data-i18n="voting.your_vote">Your vote</span>: <strong data-current-choice-label>{{ current_choice|replace('_', ' ') }}</strong></span>{% endif %}
+        {% else %}
+        <label class="share-id-field">
+          <span data-i18n="voting.share_identity_label">Your name or KI email (no login needed)</span>
+          <input type="text" name="identity" maxlength="120" autocomplete="name" placeholder="např. Jan Novák nebo jan.novak@klubinvestoru.com" data-i18n-placeholder="voting.share_identity_placeholder" data-identity-input>
+        </label>
+        <div class="share-remembered" data-remembered-bar hidden>
+          <span data-i18n="voting.voting_as">Voting as</span> <strong data-remembered-name></strong>
+          <span data-current-choice-pill hidden>· <span data-i18n="voting.your_vote">Your vote</span>: <strong data-current-choice-label></strong></span>
+          <button type="button" class="share-switch-btn" data-switch-identity data-i18n="voting.not_me">Not me</button>
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="share-choices" role="radiogroup" aria-label="Your vote">
+        <button type="button" class="share-choice-btn choice-buy{{ ' selected' if current_choice == 'buy' else '' }}" data-choice="buy"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> <span data-i18n="voting.buy">Buy</span></button>
+        <button type="button" class="share-choice-btn choice-watchlist{{ ' selected' if current_choice == 'watchlist' else '' }}" data-choice="watchlist"><i class="bi bi-eye-fill" aria-hidden="true"></i> <span data-i18n="voting.watchlist">Watchlist</span></button>
+        <button type="button" class="share-choice-btn choice-not_interested{{ ' selected' if current_choice == 'not_interested' else '' }}" data-choice="not_interested"><i class="bi bi-x-circle-fill" aria-hidden="true"></i> <span data-i18n="voting.not_interested">Not interested</span></button>
+      </div>
+
+      <label class="share-comment-field">
+        <span data-i18n="voting.share_comment_label">Optional comment or note (you can also update your Meet vote)</span>
+        <textarea name="comment" rows="2" maxlength="1000" placeholder="Quick note for the club…" data-i18n-placeholder="voting.comment_add"></textarea>
+      </label>
+
+      <div class="share-clarify" data-clarify-box hidden>
+        <p data-clarify-msg></p>
+        <div class="share-candidates" data-clarify-list></div>
+        <details class="share-all-members" data-all-members-box hidden>
+          <summary data-i18n="voting.pick_from_all">Browse all KI AM members</summary>
+          <select data-all-members-select>
+            <option value="" data-i18n="voting.pick_member">Pick KI member…</option>
+            {% for m in roster_public %}
+            <option value="{{ m.user_id }}">{{ m.full_name }}{% if m.is_retired %} (retired){% endif %} · {{ m.masked_email }}</option>
+            {% endfor %}
+          </select>
+          <button type="button" class="btn btn-sm btn-success" data-pick-from-all-btn data-i18n="voting.confirm_me">That's me</button>
+        </details>
+        <button type="button" class="share-guest-btn" data-guest-confirm hidden data-i18n="voting.submit_unassigned">Continue as guest / new member</button>
+      </div>
+
+      <div class="share-submit-row">
+        <button type="submit" class="btn btn-success btn-sm" data-share-submit data-i18n="voting.save_vote">Save vote</button>
+        <span class="share-feedback" data-share-feedback role="status" aria-live="polite"></span>
+      </div>
+    </form>
+    {% endif %}
+
+    <section class="share-comments">
+      <h2 data-i18n="voting.comments">Comments</h2>
+      <ul data-share-comments>
+        {% for c in comments %}
+        <li><strong>{{ c.author.full_name or c.author.email.split('@')[0] }}</strong> <time>{{ local_time(c.created_at) }}</time> <span>{{ c.body }}</span></li>
+        {% else %}
+        <li class="voter-empty" data-i18n="voting.no_comments">No comments yet.</li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    {% if current_user.is_authenticated %}
+    <footer class="share-foot">
+      <a href="{{ url_for('voting.detail', proposal_id=p.id) }}" data-i18n="voting.open_full_view">Open full voting view →</a>
+    </footer>
+    {% endif %}
+  </article>
+</div>
+<script defer src="{{ url_for('static',filename='js/voting.js',v='20270102a') }}"></script>
+{% endblock %}

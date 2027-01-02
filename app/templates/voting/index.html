@@ -2,13 +2,121 @@
 {% from 'voting/_labels.html' import label %}
 {% block default_lang %}cs{% endblock %}
 {% block title %}Hlasování – KI AM{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static',filename='css/voting.css',v='20261214d') }}">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static',filename='css/voting.css',v='20270102a') }}">{% endblock %}
 {% block content %}<div class="voting-page">
-<header class="voting-header"><div><span class="voting-kicker">KI AM / <span data-i18n="voting.club">Analyst team</span></span><h1 data-i18n="voting.title">Purchase voting</h1></div><div class="voting-header-actions"><a class="btn btn-sm btn-success" href="#new-proposal"><i class="bi bi-plus-lg" aria-hidden="true"></i> <span data-i18n="voting.new_short">Propose</span></a></div></header>
+<header class="voting-header">
+  <div>
+    <span class="voting-kicker">KI AM / <span data-i18n="voting.club">Analyst team</span></span>
+    <h1 data-i18n="voting.title">Stock voting</h1>
+  </div>
+  <div class="voting-header-actions">
+    {% if can_administer %}
+    <button type="button" class="btn btn-sm btn-outline-success" data-ext-modal-open><i class="bi bi-puzzle" aria-hidden="true"></i> <span data-i18n="voting.ext_button">Meet extension</span></button>
+    {% endif %}
+    <a class="btn btn-sm btn-success" href="#new-proposal"><i class="bi bi-plus-lg" aria-hidden="true"></i> <span data-i18n="voting.new_short">Propose</span></a>
+  </div>
+</header>
 {% if notice %}<div class="alert alert-success">{{ label(notice) }}</div>{% endif %}
-<nav class="voting-tabs"><a href="{{ url_for('voting.index') }}" class="{{ 'active' if not history and not approved_view else '' }}" data-i18n="voting.current">Active proposals</a><a href="{{ url_for('voting.approved') }}" class="{{ 'active' if approved_view else '' }}"><span data-i18n="voting.eligible_stocks">Eligible stocks</span> <small>{{ approved|length }}</small></a><a href="{{ url_for('voting.history') }}" class="{{ 'active' if history else '' }}" data-i18n="voting.history">History</a></nav>
-<p class="voting-rule">{% if mode=='board' %}<span data-i18n="voting.board_rule">New proposals require more Board votes for than against.</span>{% elif mode=='any' %}<span data-i18n="voting.any_rule">New proposals can use any published analysis.</span>{% else %}<span data-i18n="voting.approved_rule">New proposals require approved status: watchlist or portfolio.</span>{% endif %} <span data-i18n="voting.timezone">Times are in Europe/Prague.</span></p>
+
+{% if can_administer and not history and not approved_view %}
+<section class="voting-launch" aria-label="Start live vote">
+  {% if featured_analyses %}
+  <div class="voting-launch-featured">
+    {% for item in featured_analyses %}
+    <div class="voting-glow-card{% if item.is_today %} is-today{% endif %}">
+      <div class="voting-glow-meta">
+        <span class="voting-glow-badge">
+          {% if item.is_today %}<span data-i18n="voting.today_analysis">Today's analysis</span>
+          {% else %}<span data-i18n="voting.next_analysis">Next scheduled analysis</span> · {{ item.date_label }}{% endif %}
+        </span>
+        <strong>{{ item.company_name }}</strong>
+        {% if item.ticker %}<small>{{ item.ticker }}</small>{% endif %}
+        {% if item.analysts %}<span class="voting-glow-analyst">{{ item.analysts|join(', ') }}</span>{% endif %}
+      </div>
+      {% if item.active_proposal_id %}
+      <a class="voting-glow-btn is-live" href="{{ url_for('voting.detail', proposal_id=item.active_proposal_id) }}"><i class="bi bi-broadcast" aria-hidden="true"></i> <span data-i18n="voting.open_live_vote">Open active vote</span></a>
+      {% else %}
+      <form method="post" action="{{ url_for('voting.start_vote') }}" class="voting-glow-form">
+        {{ start_form.csrf_token }}
+        <input type="hidden" name="analysis_id" value="{{ item.analysis_id }}">
+        <input type="hidden" name="days" value="14">
+        <button type="submit" class="voting-glow-btn"><i class="bi bi-play-fill" aria-hidden="true"></i> <span data-i18n="voting.start_vote">Start vote</span></button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <form method="post" action="{{ url_for('voting.start_vote') }}" class="voting-quick-start">
+    {{ start_form.csrf_token }}
+    <label class="voting-qs-field">
+      <span data-i18n="voting.start_past_label">Start vote on a past or custom stock</span>
+      <input type="text" name="stock" list="past-analyses-list" maxlength="120" required autocomplete="off" placeholder="Search past analysis or ticker…" data-i18n-placeholder="voting.start_past_placeholder">
+    </label>
+    <datalist id="past-analyses-list">
+      {% for item in past_catalog %}
+      <option value="{{ item.company_name }}">{{ item.ticker }}{% if item.ticker %} · {% endif %}{{ item.date_label }}</option>
+      {% endfor %}
+    </datalist>
+    <label class="voting-qs-days">
+      <span data-i18n="voting.days_short">Days</span>
+      <input type="number" name="days" min="1" max="30" value="14" required>
+    </label>
+    <button type="submit" class="btn btn-sm btn-success"><i class="bi bi-play-fill" aria-hidden="true"></i> <span data-i18n="voting.start_vote">Start vote</span></button>
+  </form>
+</section>
+{% endif %}
+
+<nav class="voting-tabs">
+  <a href="{{ url_for('voting.index') }}" class="{{ 'active' if not history and not approved_view else '' }}" data-i18n="voting.current">Active votes</a>
+  <a href="{{ url_for('voting.approved') }}" class="{{ 'active' if approved_view else '' }}"><span data-i18n="voting.eligible_stocks">Past &amp; eligible stocks</span> <small>{{ approved|length }}</small></a>
+  <a href="{{ url_for('voting.history') }}" class="{{ 'active' if history else '' }}" data-i18n="voting.history">History</a>
+</nav>
+<p class="voting-rule">
+  <span data-i18n="voting.decision_rule">New votes use Buy · Watchlist · Not interested (non-voting meeting attendees count as Neutral). Past legacy votes stay visible in History.</span>
+  <span data-i18n="voting.timezone">Times are in Europe/Prague.</span>
+</p>
+
 {% if approved_view %}
+{% if can_administer %}
+<div class="voting-past-bar">
+  <input type="search" data-past-filter placeholder="Filter past stocks…" aria-label="Filter past stocks" data-i18n-placeholder="voting.past_filter" data-i18n-aria-label="voting.past_filter">
+  <span class="voting-rule" style="margin:0" data-i18n="voting.past_start_help">Click Start vote on any past analysis to open a Buy / Watchlist / Not interested ballot.</span>
+</div>
+<div class="voting-approved-scroll">
+  <table class="voting-approved" data-past-table>
+    <thead><tr>
+      <th data-i18n="voting.company">Company</th>
+      <th scope="col"><button type="button" data-sort-analysis-date data-i18n="voting.analysis_date">Analysis date</button></th>
+      <th data-i18n="voting.status">Status</th>
+      <th data-i18n="voting.team_tally">Notion tally</th>
+      <th data-i18n="voting.proposal_action">Vote</th>
+    </tr></thead>
+    <tbody>
+    {% for item in past_all %}
+      <tr data-past-row="{{ (item.company_name ~ ' ' ~ item.ticker ~ ' ' ~ item.status)|lower }}">
+        <td><strong>{{ item.company_name }}</strong> <small>{{ item.ticker or '—' }}</small></td>
+        <td><time datetime="{{ item.analysis_date.isoformat() }}">{{ item.date_label }}</time></td>
+        <td>{{ item.status }}</td>
+        <td>{% if item.tally is not none %}<strong class="yes">{{ item.tally[0] }}</strong> / <strong class="no">{{ item.tally[1] }}</strong>{% else %}—{% endif %}</td>
+        <td>
+          {% if item.active_proposal_id %}
+          <a href="{{ url_for('voting.detail', proposal_id=item.active_proposal_id) }}" class="voting-table-live" data-i18n="voting.open_live_vote">Open active vote</a>
+          {% else %}
+          <form method="post" action="{{ url_for('voting.start_vote') }}" class="voting-inline-start">
+            {{ start_form.csrf_token }}
+            <input type="hidden" name="analysis_id" value="{{ item.analysis_id }}">
+            <input type="hidden" name="days" value="14">
+            <button type="submit" class="voting-start-mini"><i class="bi bi-play-fill" aria-hidden="true"></i> <span data-i18n="voting.start_vote">Start vote</span></button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}<tr><td colspan="5" data-i18n="voting.no_eligible">No stocks currently meet this condition.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
 <p class="voting-rule" data-i18n="voting.team_tally_source">The team tally comes from the analysis vote recorded in Notion.</p>
 <div class="voting-approved-scroll">
   <table class="voting-approved">
@@ -36,10 +144,18 @@
     </tbody>
   </table>
 </div>
-{% else %}<div class="voting-list-heading"><h2>{% if history %}<span data-i18n="voting.history">History</span>{% else %}<span data-i18n="voting.current">Active proposals</span>{% endif %} <small data-proposal-total>{{ total }}</small></h2><span>{% if history %}<span data-i18n="voting.history_help">Expired and withdrawn proposals. Previous votes remain available.</span>{% else %}<span data-i18n="voting.sort_help">Most votes for first. Counts refresh automatically.</span>{% endif %}</span></div>
-<div data-ballot-list data-page="{{ page }}" data-live-url="{{ url_for('voting.live',history='1' if history else '0',page=page) }}">{% include 'voting/_proposals.html' %}</div><span data-live-state aria-live="polite"></span>
-<nav class="voting-pagination">{% if page>1 %}<a href="{{ url_for('voting.history' if history else 'voting.index',page=page-1) }}" data-i18n="voting.previous">Previous</a>{% endif %}<a href="{{ url_for('voting.history' if history else 'voting.index',page=page+1) }}" data-next-page {% if not has_more %}hidden{% endif %} data-i18n="voting.next">Next</a></nav>{% endif %}
-<details class="voting-composer" id="new-proposal"{% if request.args.get('propose') %} open{% endif %}><summary><i class="bi bi-plus-lg" aria-hidden="true"></i> <span data-i18n="voting.new">Propose a purchase</span></summary>
+{% endif %}
+{% else %}
+<div class="voting-list-heading">
+  <h2>{% if history %}<span data-i18n="voting.history">History</span>{% else %}<span data-i18n="voting.current">Active votes</span>{% endif %} <small data-proposal-total>{{ total }}</small></h2>
+  <span>{% if history %}<span data-i18n="voting.history_help">Closed, expired, withdrawn and legacy votes remain available.</span>{% else %}<span data-i18n="voting.sort_help">Newest first. Counts refresh automatically.</span>{% endif %}</span>
+</div>
+<div data-ballot-list data-page="{{ page }}" data-live-url="{{ url_for('voting.live',history='1' if history else '0',page=page) }}">{% include 'voting/_proposals.html' %}</div>
+<span data-live-state aria-live="polite"></span>
+<nav class="voting-pagination">{% if page>1 %}<a href="{{ url_for('voting.history' if history else 'voting.index',page=page-1) }}" data-i18n="voting.previous">Previous</a>{% endif %}<a href="{{ url_for('voting.history' if history else 'voting.index',page=page+1) }}" data-next-page {% if not has_more %}hidden{% endif %} data-i18n="voting.next">Next</a></nav>
+{% endif %}
+
+<details class="voting-composer" id="new-proposal"{% if request.args.get('propose') %} open{% endif %}><summary><i class="bi bi-plus-lg" aria-hidden="true"></i> <span data-i18n="voting.new">Propose a stock</span></summary>
 <p data-i18n="voting.suggest_help">Type a company or ticker. Your own eligible analysis becomes a regular proposal; anything else is published as an opportunity.</p>
 <form class="voting-suggest" method="post" action="{{ url_for('voting.suggest') }}" enctype="multipart/form-data">{{ suggest_form.csrf_token }}
   <label class="voting-stock"><span data-i18n="voting.stock">Company or ticker</span>
@@ -63,10 +179,39 @@
       </tr>{% else %}<tr><td colspan="{{ 2 + screen_metrics|length }}" data-i18n="voting.no_eligible">No stocks currently meet this condition.</td></tr>{% endfor %}</tbody>
     </table></div>
   </div>
-  <label class="voting-rationale"><span data-i18n="voting.rationale">Reason for buying now (optional)</span><textarea name="rationale" maxlength="2000" rows="2"></textarea></label>
+  <label class="voting-rationale"><span data-i18n="voting.rationale">Notes / reason for voting (optional)</span><textarea name="rationale" maxlength="2000" rows="2"></textarea></label>
   <label class="voting-file"><span data-i18n="voting.proposal_attachment">Attachment (optional)</span><input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.xlsx,.docx,.pptx,.csv,.txt"></label>
   <label class="voting-hot"><input type="checkbox" name="hot" value="y"> <span><strong>🔥 HOT</strong> · <span data-i18n="voting.hot_help">email every member now to vote</span></span></label>
   <button class="btn btn-success btn-sm" data-i18n="voting.publish">Publish proposal</button>
 </form></details>
-{% if can_administer %}<details class="voting-settings"><summary data-i18n="voting.settings">Administrator settings</summary><form method="post" action="{{ url_for('voting.settings') }}">{{ csrf_form.csrf_token }}<label><span data-i18n="voting.condition">Condition for new proposals</span><select name="mode"><option value="board" {% if mode=='board' %}selected{% endif %} data-i18n="voting.board_option">Board approval (for &gt; against)</option><option value="approved" {% if mode=='approved' %}selected{% endif %} data-i18n="voting.approved_option">Approved analyses (watchlist / portfolio)</option><option value="any" {% if mode=='any' %}selected{% endif %} data-i18n="voting.any_option">No restriction (any published analysis)</option></select></label><button class="btn btn-sm btn-outline-success" data-i18n="voting.save">Save condition</button></form><p data-i18n="voting.settings_help">Applies to new proposals. Existing windows and their votes remain unchanged.</p></details>{% endif %}
-</div><script defer src="{{ url_for('static',filename='js/voting.js',v='20261214d') }}"></script>{% endblock %}
+
+{% if can_administer %}
+<details class="voting-settings" id="meet-extension-panel">
+  <summary><i class="bi bi-puzzle" aria-hidden="true"></i> <span data-i18n="voting.ext_title">Google Meet Extension (Chrome &amp; Firefox / Zen) &amp; Member Roster</span></summary>
+  <div class="voting-ext-grid">
+    <div>
+      <p data-i18n="voting.ext_desc">Count raised hands for Buy, Watchlist, and Not interested directly in Google Meet with zero overlap and instant member matching.</p>
+      <div class="voting-ext-downloads">
+        <a class="btn btn-sm btn-outline-success" href="{{ url_for('voting.download_extension', browser='chrome') }}"><i class="bi bi-browser-chrome" aria-hidden="true"></i> <span data-i18n="voting.ext_download_chrome">Download for Chrome</span></a>
+        <a class="btn btn-sm btn-outline-success" href="{{ url_for('voting.download_extension', browser='firefox') }}"><i class="bi bi-browser-firefox" aria-hidden="true"></i> <span data-i18n="voting.ext_download_firefox">Download for Firefox / Zen</span></a>
+        <button type="button" class="btn btn-sm btn-success" data-gen-ext-token data-url="{{ url_for('voting.generate_extension_token') }}" data-csrf="{{ csrf_token() }}"><i class="bi bi-key" aria-hidden="true"></i> <span data-i18n="voting.ext_gen_token">Generate connection token</span></button>
+      </div>
+      <div class="voting-token-output" data-ext-token-box hidden>
+        <code data-ext-token-val></code>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-copy-token data-i18n="voting.copy_token">Copy token</button>
+      </div>
+      <p class="voting-ext-steps" data-i18n="voting.ext_install_steps">Chrome: unzip → chrome://extensions → Developer mode → Load unpacked. Firefox / Zen: about:debugging → This Firefox → Load Temporary Add-on (manifest.json) or install the zip.</p>
+    </div>
+    <div>
+      <p data-i18n="voting.roster_sync_desc">Sync the member roster (read-only) from Notion "KI AM členové" to update active/retired flags and emails.</p>
+      <form method="post" action="{{ url_for('voting.sync_roster') }}">
+        {{ csrf_form.csrf_token }}
+        <button type="submit" class="btn btn-sm btn-outline-success"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> <span data-i18n="voting.roster_sync_btn">Sync Notion members now</span></button>
+      </form>
+    </div>
+  </div>
+</details>
+
+<details class="voting-settings"><summary data-i18n="voting.settings">Administrator settings</summary><form method="post" action="{{ url_for('voting.settings') }}">{{ csrf_form.csrf_token }}<label><span data-i18n="voting.condition">Condition for new proposals</span><select name="mode"><option value="board" {% if mode=='board' %}selected{% endif %} data-i18n="voting.board_option">Board approval (for &gt; against)</option><option value="approved" {% if mode=='approved' %}selected{% endif %} data-i18n="voting.approved_option">Approved analyses (watchlist / portfolio)</option><option value="any" {% if mode=='any' %}selected{% endif %} data-i18n="voting.any_option">No restriction (any published analysis)</option></select></label><button class="btn btn-sm btn-outline-success" data-i18n="voting.save">Save condition</button></form><p data-i18n="voting.settings_help">Applies to new proposals. Existing windows and their votes remain unchanged.</p></details>
+{% endif %}
+</div><script defer src="{{ url_for('static',filename='js/voting.js',v='20270102a') }}"></script>{% endblock %}

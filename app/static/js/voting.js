@@ -239,9 +239,446 @@
     }
   }
 
-  if (!list.dataset.liveUrl) return;  // the detail page has no live list
-  setInterval(refresh, 30000);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) refresh();
-  });
+  if (!list.dataset.liveUrl) {
+    // Continue to detail / share scripts below.
+  } else {
+    setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refresh();
+    });
+  }
+})();
+
+/* 2027-01-02: Past stocks filter, Meet extension token, smart screenshot dropzone & shareable voting */
+(function () {
+  'use strict';
+
+  function t(key, fallback) {
+    const lang = window.LANG;
+    return (lang && lang.texts && lang.texts[lang.current] && lang.texts[lang.current][key]) || fallback;
+  }
+
+  // Open Meet extension panel button
+  const extBtn = document.querySelector('[data-ext-modal-open]');
+  const extPanel = document.getElementById('meet-extension-panel');
+  if (extBtn && extPanel) {
+    extBtn.addEventListener('click', () => {
+      extPanel.open = true;
+      extPanel.scrollIntoView({behavior: 'smooth', block: 'center'});
+    });
+  }
+
+  // Generate & copy Meet extension bearer token
+  const genBtn = document.querySelector('[data-gen-ext-token]');
+  if (genBtn) {
+    genBtn.addEventListener('click', async () => {
+      genBtn.disabled = true;
+      try {
+        const fd = new FormData();
+        fd.append('csrf_token', genBtn.dataset.csrf || '');
+        const r = await fetch(genBtn.dataset.url, {method: 'POST', body: fd, credentials: 'same-origin'});
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const data = await r.json();
+        const box = document.querySelector('[data-ext-token-box]');
+        const code = document.querySelector('[data-ext-token-val]');
+        if (box && code) {
+          code.textContent = data.token;
+          box.hidden = false;
+        }
+        try { await navigator.clipboard.writeText(data.token); } catch (e) {}
+      } catch (e) {
+        window.alert('Could not generate token: ' + e.message);
+      } finally {
+        genBtn.disabled = false;
+      }
+    });
+  }
+  const copyTok = document.querySelector('[data-copy-token]');
+  if (copyTok) {
+    copyTok.addEventListener('click', async () => {
+      const code = document.querySelector('[data-ext-token-val]');
+      if (!code || !code.textContent) return;
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        copyTok.textContent = t('voting.copied', 'Copied');
+      } catch (e) {
+        window.prompt('', code.textContent);
+      }
+    });
+  }
+
+  // Past stocks filter on /voting/approved
+  const pastFilter = document.querySelector('[data-past-filter]');
+  const pastTable = document.querySelector('[data-past-table]');
+  if (pastFilter && pastTable) {
+    pastFilter.addEventListener('input', () => {
+      const q = pastFilter.value.trim().toLowerCase();
+      pastTable.querySelectorAll('tr[data-past-row]').forEach(row => {
+        row.hidden = Boolean(q && !row.dataset.pastRow.includes(q));
+      });
+    });
+  }
+
+  // Smart screenshot dropzone (drag & drop, browse, AND Cmd/Ctrl+V paste, non-blocking poll)
+  const ssForm = document.querySelector('[data-screenshot-form]');
+  if (ssForm) {
+    let mode = 'auto';
+    let autoFiles = [];
+    const dropzone = ssForm.querySelector('[data-dropzone]');
+    const autoInput = ssForm.querySelector('[data-ss-input="auto"]');
+    const autoList = ssForm.querySelector('[data-ss-file-list="auto"]');
+    const statusEl = ssForm.querySelector('[data-ss-status]');
+    const submitBtn = ssForm.querySelector('[data-ss-submit]');
+
+    function renderAutoList() {
+      if (!autoList) return;
+      autoList.textContent = autoFiles.length
+        ? `${autoFiles.length} screenshot(s): ${autoFiles.map(f => f.name).join(', ')}`
+        : '';
+    }
+
+    function addAutoFiles(fileList) {
+      for (const f of Array.from(fileList || [])) {
+        if (f && f.type && f.type.startsWith('image/')) autoFiles.push(f);
+      }
+      renderAutoList();
+    }
+
+    document.querySelectorAll('[data-ss-mode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        mode = btn.dataset.ssMode;
+        document.querySelectorAll('[data-ss-mode]').forEach(b => b.classList.toggle('active', b === btn));
+        ssForm.querySelectorAll('[data-ss-panel]').forEach(p => { p.hidden = p.dataset.ssPanel !== mode; });
+      });
+    });
+
+    if (dropzone && autoInput) {
+      dropzone.addEventListener('click', () => autoInput.click());
+      dropzone.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); autoInput.click(); }
+      });
+      autoInput.addEventListener('change', () => addAutoFiles(autoInput.files));
+      ['dragenter', 'dragover'].forEach(ev => dropzone.addEventListener(ev, e => {
+        e.preventDefault();
+        dropzone.classList.add('is-over');
+      }));
+      ['dragleave', 'drop'].forEach(ev => dropzone.addEventListener(ev, e => {
+        e.preventDefault();
+        dropzone.classList.remove('is-over');
+      }));
+      dropzone.addEventListener('drop', e => addAutoFiles(e.dataTransfer.files));
+    }
+
+    // Paste screenshots anywhere on the detail page directly into the auto dropzone
+    document.addEventListener('paste', e => {
+      if (!e.clipboardData || !e.clipboardData.items) return;
+      const activeTag = (document.activeElement && document.activeElement.tagName) || '';
+      if (['INPUT', 'TEXTAREA'].includes(activeTag)) return;
+      const imgs = [];
+      for (const item of Array.from(e.clipboardData.items)) {
+        if (item.type && item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+            imgs.push(new File([blob], `pasted-${stamp}-${imgs.length + 1}.png`, {type: blob.type}));
+          }
+        }
+      }
+      if (imgs.length) {
+        addAutoFiles(imgs);
+        if (statusEl) {
+          statusEl.classList.remove('is-error');
+          statusEl.textContent = `${imgs.length} pasted — click Analyze screenshots.`;
+        }
+      }
+    });
+
+    async function pollBatch(batchId) {
+      for (let attempt = 0; attempt < 90; attempt++) {
+        await new Promise(r => setTimeout(r, 1500));
+        try {
+          const r = await fetch(`/voting/batches/${batchId}`, {credentials: 'same-origin', cache: 'no-store'});
+          if (!r.ok) continue;
+          const data = await r.json();
+          if (data.status === 'completed') {
+            if (statusEl) {
+              statusEl.classList.remove('is-error');
+              statusEl.textContent = t('voting.ss_done', 'Done — refreshing results…');
+            }
+            window.location.reload();
+            return;
+          }
+          if (data.status === 'error') {
+            if (statusEl) {
+              statusEl.classList.add('is-error');
+              statusEl.textContent = 'Screenshot analysis error: ' + (data.error_message || 'Unknown error');
+            }
+            return;
+          }
+        } catch (err) { /* keep polling */ }
+      }
+    }
+
+    // Resume polling if a batch is already running
+    const running = document.querySelector('[data-batch-status="processing"]');
+    if (running && running.dataset.batchId) {
+      if (statusEl) statusEl.textContent = t('voting.ss_running', 'Analyzing screenshots in background…');
+      pollBatch(running.dataset.batchId);
+    }
+
+    ssForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      const fd = new FormData();
+      const csrf = ssForm.querySelector('input[name="csrf_token"]');
+      if (csrf) fd.append('csrf_token', csrf.value);
+
+      let count = 0;
+      if (mode === 'auto') {
+        for (const f of autoFiles) { fd.append('files', f, f.name); count++; }
+      } else {
+        for (const name of ['files_buy', 'files_watchlist', 'files_not_interested']) {
+          const inp = ssForm.querySelector(`input[name="${name}"]`);
+          if (inp && inp.files) {
+            for (const f of Array.from(inp.files)) { fd.append(name, f, f.name); count++; }
+          }
+        }
+      }
+      if (!count) {
+        if (statusEl) {
+          statusEl.classList.add('is-error');
+          statusEl.textContent = t('voting.ss_empty', 'Drop, browse, or paste at least one screenshot first.');
+        }
+        return;
+      }
+
+      if (submitBtn) submitBtn.disabled = true;
+      if (statusEl) {
+        statusEl.classList.remove('is-error');
+        statusEl.textContent = t('voting.ss_uploading', 'Uploading screenshots…');
+      }
+      try {
+        const r = await fetch(ssForm.action, {method: 'POST', body: fd, credentials: 'same-origin'});
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        autoFiles = [];
+        renderAutoList();
+        ssForm.reset();
+        if (data.status === 'completed') {
+          window.location.reload();
+        } else {
+          if (statusEl) statusEl.textContent = t('voting.ss_running', 'Analyzing screenshots in background — results will fill in automatically…');
+          pollBatch(data.batch_id);
+        }
+      } catch (err) {
+        if (statusEl) {
+          statusEl.classList.add('is-error');
+          statusEl.textContent = 'Error: ' + err.message;
+        }
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+
+  // Frictionless shareable voting page (/voting/s/<token>)
+  const shareRoot = document.querySelector('[data-share-ballot]');
+  if (shareRoot) {
+    const STORAGE_KEY = 'kiam_share_member_v1';
+    const loggedIn = shareRoot.dataset.loggedIn === '1';
+    const voteUrl = shareRoot.dataset.voteUrl;
+    const stateUrl = shareRoot.dataset.stateUrl;
+    const csrf = shareRoot.dataset.csrf || '';
+
+    const form = shareRoot.querySelector('[data-share-form]');
+    const idInput = shareRoot.querySelector('[data-identity-input]');
+    const idField = idInput && idInput.closest('label');
+    const remBar = shareRoot.querySelector('[data-remembered-bar]');
+    const remName = shareRoot.querySelector('[data-remembered-name]');
+    const switchBtn = shareRoot.querySelector('[data-switch-identity]');
+    const clarifyBox = shareRoot.querySelector('[data-clarify-box]');
+    const clarifyMsg = shareRoot.querySelector('[data-clarify-msg]');
+    const clarifyList = shareRoot.querySelector('[data-clarify-list]');
+    const allBox = shareRoot.querySelector('[data-all-members-box]');
+    const allSelect = shareRoot.querySelector('[data-all-members-select]');
+    const pickAllBtn = shareRoot.querySelector('[data-pick-from-all-btn]');
+    const guestBtn = shareRoot.querySelector('[data-guest-confirm]');
+    const feedback = shareRoot.querySelector('[data-share-feedback]');
+    const commentsUl = shareRoot.querySelector('[data-share-comments]');
+
+    let selectedChoice = (shareRoot.querySelector('.share-choice-btn.selected') || {}).dataset?.choice || '';
+    let remembered = null;
+
+    if (!loggedIn) {
+      try { remembered = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch (e) {}
+    }
+
+    function applyChoiceUI(choice) {
+      selectedChoice = choice || '';
+      shareRoot.querySelectorAll('.share-choice-btn').forEach(btn => {
+        btn.classList.toggle('selected', btn.dataset.choice === selectedChoice);
+      });
+      const pill = shareRoot.querySelector('[data-current-choice-pill]');
+      const lbl = shareRoot.querySelector('[data-current-choice-label]');
+      if (pill && lbl && selectedChoice) {
+        lbl.textContent = selectedChoice.replace('_', ' ');
+        pill.hidden = false;
+      }
+    }
+
+    function showRemembered() {
+      if (loggedIn || !remembered || !remembered.user_id) return;
+      if (idField) idField.hidden = true;
+      if (remBar && remName) {
+        remName.textContent = remembered.member_name || '';
+        remBar.hidden = false;
+      }
+      // Pull their current vote (e.g. captured from Google Meet!) so they can see & change it!
+      fetch(`${stateUrl}?user_id=${encodeURIComponent(remembered.user_id)}`, {cache: 'no-store'})
+        .then(r => r.ok ? r.json() : null)
+        .then(data => {
+          if (!data) return;
+          updateCounts(data.counts);
+          if (data.my_choice && ['buy', 'watchlist', 'not_interested'].includes(data.my_choice)) {
+            applyChoiceUI(data.my_choice);
+          }
+        })
+        .catch(() => {});
+    }
+
+    function updateCounts(counts) {
+      if (!counts) return;
+      for (const k of ['buy', 'watchlist', 'not_interested', 'neutral']) {
+        const el = shareRoot.querySelector(`[data-count="${k}"]`);
+        if (el && counts[k] !== undefined) el.textContent = counts[k];
+      }
+      const nbox = shareRoot.querySelector('[data-neutral-box]');
+      if (nbox && counts.neutral > 0) nbox.hidden = false;
+    }
+
+    async function refreshComments() {
+      try {
+        const r = await fetch(stateUrl, {cache: 'no-store'});
+        if (!r.ok) return;
+        const data = await r.json();
+        updateCounts(data.counts);
+        if (commentsUl && Array.isArray(data.comments)) {
+          commentsUl.innerHTML = data.comments.length
+            ? data.comments.map(c => `<li><strong>${escapeHtml(c.author)}</strong> <time>${escapeHtml(c.created_local)}</time> <span>${escapeHtml(c.body)}</span></li>`).join('')
+            : `<li class="voter-empty">${escapeHtml(t('voting.no_comments', 'No comments yet.'))}</li>`;
+        }
+      } catch (e) {}
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, m => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[m]));
+    }
+
+    if (switchBtn) {
+      switchBtn.addEventListener('click', () => {
+        remembered = null;
+        try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+        if (remBar) remBar.hidden = true;
+        if (idField) idField.hidden = false;
+        if (idInput) { idInput.value = ''; idInput.focus(); }
+      });
+    }
+
+    shareRoot.querySelectorAll('.share-choice-btn').forEach(btn => {
+      btn.addEventListener('click', () => applyChoiceUI(btn.dataset.choice));
+    });
+
+    async function submitVote(extra) {
+      if (!form) return;
+      const comment = (form.querySelector('textarea[name="comment"]')?.value || '').trim();
+      const identity = (idInput?.value || '').trim();
+      const payload = Object.assign({
+        choice: selectedChoice,
+        comment,
+        identity,
+        selected_user_id: remembered ? remembered.user_id : null,
+      }, extra || {});
+
+      if (!payload.choice && !payload.comment) {
+        if (feedback) { feedback.classList.add('is-error'); feedback.textContent = t('voting.share_pick_first', 'Select Buy, Watchlist, or Not interested first.'); }
+        return;
+      }
+      if (!loggedIn && !payload.selected_user_id && !payload.identity) {
+        if (feedback) { feedback.classList.add('is-error'); feedback.textContent = t('voting.share_need_name', 'Enter your name or KI email.'); }
+        if (idInput) idInput.focus();
+        return;
+      }
+
+      if (feedback) { feedback.classList.remove('is-error'); feedback.textContent = t('voting.saving', 'Saving…'); }
+      try {
+        const r = await fetch(voteUrl, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
+          credentials: 'same-origin',
+          body: JSON.stringify(payload),
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+
+        if (data.status === 'clarify') {
+          if (feedback) feedback.textContent = '';
+          if (clarifyBox && clarifyMsg && clarifyList) {
+            clarifyMsg.textContent = data.message || 'Which KI member are you?';
+            clarifyList.innerHTML = '';
+            (data.candidates || []).forEach(c => {
+              const b = document.createElement('button');
+              b.type = 'button';
+              b.className = 'share-cand-btn';
+              b.textContent = `${c.full_name} (${c.masked_email})`;
+              b.addEventListener('click', () => {
+                clarifyBox.hidden = true;
+                submitVote({selected_user_id: c.user_id});
+              });
+              clarifyList.appendChild(b);
+            });
+            if (allBox) allBox.hidden = false;
+            if (guestBtn) guestBtn.hidden = !data.allow_guest;
+            clarifyBox.hidden = false;
+          }
+          return;
+        }
+
+        if (clarifyBox) clarifyBox.hidden = true;
+        if (data.user_id && !loggedIn) {
+          remembered = {user_id: data.user_id, member_name: data.member_name};
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(remembered)); } catch (e) {}
+          showRemembered();
+        }
+        updateCounts(data.counts);
+        if (data.choice) applyChoiceUI(data.choice);
+        const ta = form.querySelector('textarea[name="comment"]');
+        if (ta && comment) { ta.value = ''; refreshComments(); }
+        if (feedback) {
+          feedback.classList.remove('is-error');
+          feedback.textContent = data.status === 'saved_unassigned'
+            ? t('voting.saved_unassigned', 'Vote recorded! AI will link your profile automatically.')
+            : t('voting.voted', 'Vote saved.');
+        }
+      } catch (err) {
+        if (feedback) { feedback.classList.add('is-error'); feedback.textContent = err.message; }
+      }
+    }
+
+    if (form) {
+      form.addEventListener('submit', e => { e.preventDefault(); submitVote(); });
+    }
+    if (pickAllBtn && allSelect) {
+      pickAllBtn.addEventListener('click', () => {
+        if (!allSelect.value) return;
+        if (clarifyBox) clarifyBox.hidden = true;
+        submitVote({selected_user_id: Number(allSelect.value)});
+      });
+    }
+    if (guestBtn) {
+      guestBtn.addEventListener('click', () => {
+        if (clarifyBox) clarifyBox.hidden = true;
+        submitVote({confirm_guest: true});
+      });
+    }
+    showRemembered();
+  }
 })();

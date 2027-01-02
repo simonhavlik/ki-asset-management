@@ -91,7 +91,7 @@ def _complete_background(provider, messages, max_tokens, temperature):
         # node1 sends filler bytes while the request waits for the GPU, so the read
         # timeout only has to cover the gap between bytes; the total is bounded by the job.
         response = requests.post(
-            f"{base}/chat/completions", headers={"Authorization": f"Bearer {key}"},
+            f"{base}/chat/completions", headers={"Authorization": f"Bearer {key}", "X-Title": "ki-asset-management"},
             json=payload, timeout=(15, timeout), allow_redirects=False,
         )
         if response.status_code != 200:
@@ -111,6 +111,64 @@ def _env_fast_provider():
     if key and model and _valid_base(base):
         return key, base.rstrip("/"), model
     return None
+
+
+def visual_provider():
+    """(key, base, model) for multimodal screenshot recognition (verxl-visual).
+
+    Uses LLM_VISUAL_* if explicitly set; otherwise reuses the Verxl fast/background
+    credentials with model ``LLM_VISUAL_MODEL`` (default ``verxl-visual``).
+    """
+    key = os.environ.get("LLM_VISUAL_API_KEY", "").strip()
+    base = os.environ.get("LLM_VISUAL_BASE_URL", "").strip()
+    model = os.environ.get("LLM_VISUAL_MODEL", "").strip()
+    if key and model and _valid_base(base):
+        return key, base.rstrip("/"), model
+    fallback = _env_fast_provider() or active_provider()
+    if fallback is not None:
+        fkey, fbase, fmodel = fallback
+        use_key = key or fkey
+        use_base = base.rstrip("/") if _valid_base(base) else fbase
+        use_model = model or ("verxl-visual" if "verxl.com" in use_base else fmodel)
+        if use_key and use_model and _valid_base(use_base):
+            return use_key, use_base, use_model
+    bg = background_provider()
+    if bg is not None:
+        bkey, bbase, bmodel, _ = bg
+        use_model = model or ("verxl-visual" if "verxl.com" in bbase else bmodel)
+        return bkey, bbase, use_model
+    return None
+
+
+def complete_visual(messages, max_tokens=2400, temperature=0.1, timeout=120):
+    """Send a multimodal chat completion (images + text) via the visual route."""
+    provider = visual_provider()
+    if provider is None:
+        return None
+    key, base, model = provider
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "X-Title": "ki-asset-management",
+    }
+    payload = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+    try:
+        response = requests.post(
+            f"{base}/chat/completions", headers=headers, json=payload,
+            timeout=(15, timeout), allow_redirects=False,
+        )
+        if response.status_code != 200:
+            logger.warning("Visual LLM provider (%s) returned HTTP %s", model, response.status_code)
+            return None
+        content = response.json()["choices"][0]["message"]["content"]
+        return content.strip() if content else None
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        logger.warning("Visual LLM provider did not return a usable completion")
+        return None
 
 
 def active_provider():
@@ -155,7 +213,7 @@ def complete(messages, max_tokens=500, temperature=0.5, timeout=60):
     if provider is None:
         return None
     key, base, model = provider
-    headers = {"Authorization": f"Bearer {key}"}
+    headers = {"Authorization": f"Bearer {key}", "X-Title": "ki-asset-management"}
     payload = {
         "model": model,
         "messages": messages,

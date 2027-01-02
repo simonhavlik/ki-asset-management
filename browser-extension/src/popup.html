@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>KI AM Meet Voter</title>
+  <style>
+    body { width: 320px; margin: 0; padding: 14px; font: 12.5px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1c3628; background: #f8fbf9; }
+    h1 { font-size: 15px; margin: 0 0 2px; color: #16482d; }
+    .sub { font-size: 11px; color: #617a69; margin: 0 0 12px; }
+    label { display: block; margin-bottom: 9px; }
+    label span { display: block; font-size: 11px; color: #476351; margin-bottom: 3px; font-weight: 600; }
+    input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #c7dccd; border-radius: 3px; font-size: 12px; background: #fff; }
+    .row { display: flex; gap: 6px; margin-top: 8px; }
+    button { flex: 1; padding: 7px 10px; border: 1px solid #1b8b51; background: #1b8b51; color: #fff; border-radius: 3px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    button.sec { background: #fff; color: #1b8b51; }
+    button:hover { opacity: .92; }
+    .status { margin-top: 10px; font-size: 11.5px; min-height: 16px; color: #1b8b51; }
+    .status.err { color: #b83f4a; }
+    .hint { margin-top: 10px; font-size: 10.5px; color: #657c6c; border-top: 1px solid #dfe9e2; padding-top: 8px; }
+    a { color: #1b8b51; }
+  </style>
+</head>
+<body>
+  <h1>KI AM Meet Voter</h1>
+  <p class="sub">Buy · Watchlist · Not interested hand counter</p>
+  <label>
+    <span>KI AM Server URL</span>
+    <input id="serverUrl" type="url" placeholder="https://am.klubinvestoru.com">
+  </label>
+  <label>
+    <span>Extension Token (from /voting → Meet extension)</span>
+    <input id="apiToken" type="password" placeholder="kiam_ext_…">
+  </label>
+  <div class="row">
+    <button id="saveBtn" type="button">Save &amp; Test</button>
+    <button id="openVotingBtn" type="button" class="sec">Open /voting</button>
+  </div>
+  <div id="status" class="status"></div>
+  <p class="hint">Join any Google Meet call and click the green <strong>KI AM Vote</strong> button in the corner to run the 3 voting rounds.</p>
+  <script src="popup.js"></script>
+</body>
+</html>

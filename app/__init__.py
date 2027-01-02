@@ -24,11 +24,13 @@ def _ensure_blog_columns(app):
 
 
 def _ensure_purchase_opportunity_columns(app):
-    """Opportunity proposals: a kind, a free-text company, and no required analysis."""
+    """Opportunity proposals & v2 Buy/Watchlist/Not interested voting columns."""
     try:
+        import secrets
         from sqlalchemy import inspect, text
         inspector = inspect(db.engine)
-        if 'purchase_recommendations' not in inspector.get_table_names():
+        tables = set(inspector.get_table_names())
+        if 'purchase_recommendations' not in tables:
             return
         columns = {c['name']: c for c in inspector.get_columns('purchase_recommendations')}
         statements = []
@@ -42,20 +44,63 @@ def _ensure_purchase_opportunity_columns(app):
             statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}opportunity_ticker VARCHAR(50)")
         if 'hot_sent_at' not in columns:
             statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}hot_sent_at TIMESTAMP")
-        if 'users' in inspector.get_table_names() and 'hot_stock_emails' not in {
+        if 'voting_format' not in columns:
+            statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}voting_format VARCHAR(20) NOT NULL DEFAULT 'legacy'")
+        if 'share_token' not in columns:
+            statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}share_token VARCHAR(64)")
+        if 'closed_at' not in columns:
+            statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}closed_at TIMESTAMP")
+        if 'meeting_date' not in columns:
+            statements.append(f"ALTER TABLE purchase_recommendations ADD COLUMN {guard}meeting_date DATE")
+        if 'users' in tables and 'hot_stock_emails' not in {
                 c['name'] for c in inspector.get_columns('users')}:
             statements.append(f"ALTER TABLE users ADD COLUMN {guard}hot_stock_emails BOOLEAN NOT NULL DEFAULT TRUE")
+        if 'purchase_recommendation_votes' in tables:
+            vcols = {c['name']: c for c in inspector.get_columns('purchase_recommendation_votes')}
+            if 'choice' not in vcols:
+                statements.append(f"ALTER TABLE purchase_recommendation_votes ADD COLUMN {guard}choice VARCHAR(20)")
+            if 'source' not in vcols:
+                statements.append(f"ALTER TABLE purchase_recommendation_votes ADD COLUMN {guard}source VARCHAR(30) NOT NULL DEFAULT 'web'")
+            if 'round_no' not in vcols:
+                statements.append(f"ALTER TABLE purchase_recommendation_votes ADD COLUMN {guard}round_no INTEGER")
+            if 'raw_identity' not in vcols:
+                statements.append(f"ALTER TABLE purchase_recommendation_votes ADD COLUMN {guard}raw_identity VARCHAR(255)")
+            if db.engine.dialect.name == 'postgresql' and 'vote' in vcols and not vcols['vote']['nullable']:
+                statements.append("ALTER TABLE purchase_recommendation_votes ALTER COLUMN vote DROP NOT NULL")
         if db.engine.dialect.name == 'postgresql':
             for name in ('analysis_id', 'company_id'):
                 if name in columns and not columns[name]['nullable']:
                     statements.append(f"ALTER TABLE purchase_recommendations ALTER COLUMN {name} DROP NOT NULL")
+            # Allow re-voting a company after a prior vote closes/expires.
+            statements.append(
+                "ALTER TABLE purchase_recommendations DROP CONSTRAINT IF EXISTS uq_purchase_recommendation_author_company"
+            )
+            statements.append(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_purchase_recommendations_share_token "
+                "ON purchase_recommendations (share_token) WHERE share_token IS NOT NULL"
+            )
+            statements.append(
+                "CREATE INDEX IF NOT EXISTS ix_purchase_recommendation_vote_choice "
+                "ON purchase_recommendation_votes (recommendation_id, choice)"
+            )
         if statements:
             with db.engine.begin() as conn:
+                if db.engine.dialect.name == 'postgresql':
+                    conn.execute(text("SET LOCAL lock_timeout = '5s'"))
                 for statement in statements:
                     conn.execute(text(statement))
-            app.logger.info("purchase_recommendations opportunity columns ensured")
+            app.logger.info("purchase_recommendations v2 columns ensured")
+        # Backfill share_token on any proposal missing one.
+        with db.engine.begin() as conn:
+            rows = conn.execute(text(
+                "SELECT id FROM purchase_recommendations WHERE share_token IS NULL"
+            )).fetchall()
+            for (pid,) in rows:
+                conn.execute(text(
+                    "UPDATE purchase_recommendations SET share_token = :tok WHERE id = :id"
+                ), {'tok': secrets.token_urlsafe(18), 'id': pid})
     except Exception as e:
-        app.logger.warning(f"Could not ensure purchase opportunity columns: {e}")
+        app.logger.warning(f"Could not ensure purchase opportunity/v2 columns: {e}")
 
 
 def _ensure_email_outbox_table(app):

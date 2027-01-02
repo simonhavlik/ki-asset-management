@@ -147,6 +147,20 @@ def _import_notion(uploaded_by=None):
             stats['pruned'] = pruned
 
         changed = stats.get('created', 0) + stats.get('updated', 0) + pruned
+        # Read-only sync of KI AM members roster + auto-resolution of unassigned votes.
+        try:
+            from .member_roster import sync_notion_members
+            member_stats = sync_notion_members(api_key=api_key)
+            stats['members_sync'] = member_stats
+            if member_stats.get('success'):
+                logger.info(
+                    'Notion members sync done: %s total, %s linked, %s new placeholders, %s unassigned resolved',
+                    member_stats.get('total', 0), member_stats.get('linked', 0),
+                    member_stats.get('created_placeholders', 0), member_stats.get('resolved_votes', 0),
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('Notion members sync skipped due to error: %s', exc)
+
         logger.info(
             'Notion import done: %s created, %s updated, %s pruned, %s skipped '
             '(%s blank, %s unchanged), %s errors',

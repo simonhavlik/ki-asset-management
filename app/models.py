@@ -810,7 +810,7 @@ class MaintenanceRun(db.Model):
 
 
 class PurchaseRecommendation(db.Model):
-    """An analyst's time-limited purchase proposal, separate from Board votes."""
+    """An analyst's time-limited stock vote, supporting both legacy For/Against and Buy/Watchlist/Not interested."""
     __tablename__ = 'purchase_recommendations'
     id = db.Column(db.Integer, primary_key=True)
     # Both are empty for an opportunity on a company the club has not analysed yet.
@@ -819,6 +819,11 @@ class PurchaseRecommendation(db.Model):
     author_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
     # 'analysis' = an eligible analysis; 'opportunity' = any company, outside the eligibility rule.
     kind = db.Column(db.String(20), nullable=False, default='analysis', server_default='analysis')
+    # 'decision' = new Buy / Watchlist / Not interested voting; 'legacy' = old For / Against proposals.
+    voting_format = db.Column(db.String(20), nullable=False, default='decision', server_default='legacy')
+    share_token = db.Column(db.String(64), nullable=True, unique=True, index=True)
+    closed_at = db.Column(db.DateTime, nullable=True)
+    meeting_date = db.Column(db.Date, nullable=True)
     opportunity_name = db.Column(db.String(255))
     opportunity_ticker = db.Column(db.String(50))
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
@@ -834,7 +839,10 @@ class PurchaseRecommendation(db.Model):
     analysis = db.relationship('Analysis')
     company = db.relationship('Company')
     author = db.relationship('User')
-    __table_args__ = (db.UniqueConstraint('author_id', 'company_id', name='uq_purchase_recommendation_author_company'),)
+
+    @property
+    def is_legacy(self):
+        return (self.voting_format or 'legacy') == 'legacy'
 
     @property
     def is_opportunity(self):
@@ -856,13 +864,122 @@ class PurchaseRecommendationVote(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     recommendation_id = db.Column(db.Integer, db.ForeignKey('purchase_recommendations.id'), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
-    vote = db.Column(db.Boolean, nullable=False)
+    # Legacy binary column (True=yes/buy, False=no/not_interested, None=watchlist/neutral)
+    vote = db.Column(db.Boolean, nullable=True)
+    # Decision format choice: 'buy', 'watchlist', 'not_interested', 'neutral' (None for legacy rows)
+    choice = db.Column(db.String(20), nullable=True)
+    # Where the vote came from: 'web', 'share_link', 'extension', 'screenshot', 'manual'
+    source = db.Column(db.String(30), nullable=False, default='web', server_default='web')
+    round_no = db.Column(db.Integer, nullable=True)
+    raw_identity = db.Column(db.String(255), nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    user = db.relationship('User')
     __table_args__ = (
         db.UniqueConstraint('recommendation_id', 'user_id', name='uq_purchase_recommendation_vote'),
         db.Index('ix_purchase_recommendation_vote_count', 'recommendation_id', 'vote'),
+        db.Index('ix_purchase_recommendation_vote_choice', 'recommendation_id', 'choice'),
     )
+
+    @property
+    def effective_choice(self):
+        if self.choice:
+            return self.choice
+        if self.vote is True:
+            return 'buy'
+        if self.vote is False:
+            return 'not_interested'
+        return 'neutral'
+
+
+class NotionMember(db.Model):
+    """Read-only mirror of the Notion KI AM members database."""
+    __tablename__ = 'notion_members'
+    id = db.Column(db.Integer, primary_key=True)
+    notion_page_id = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    member_code = db.Column(db.String(40), nullable=True)
+    full_name = db.Column(db.String(255), nullable=False, default='')
+    notion_person_name = db.Column(db.String(255), nullable=True)
+    email = db.Column(db.String(255), nullable=True, index=True)
+    roles = db.Column(db.JSON, nullable=False, default=list)
+    responsibilities = db.Column(db.JSON, nullable=False, default=list)
+    is_active_member = db.Column(db.Boolean, nullable=False, default=True)
+    is_retired = db.Column(db.Boolean, nullable=False, default=False)
+    notes = db.Column(db.Text, nullable=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    synced_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    user = db.relationship('User', backref='notion_memberships')
+
+
+class MemberAlias(db.Model):
+    """Persistent verified mapping from an email or Google Meet display name to a canonical KI member."""
+    __tablename__ = 'member_aliases'
+    id = db.Column(db.Integer, primary_key=True)
+    kind = db.Column(db.String(30), nullable=False)  # 'email', 'meet_name', 'display_name', 'notion_name'
+    normalized_value = db.Column(db.String(255), nullable=False)
+    raw_value = db.Column(db.String(255), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    verified = db.Column(db.Boolean, nullable=False, default=False)
+    confidence = db.Column(db.Float, nullable=False, default=1.0)
+    source = db.Column(db.String(30), nullable=False, default='manual')
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    user = db.relationship('User', backref='member_aliases')
+    __table_args__ = (
+        db.UniqueConstraint('kind', 'normalized_value', name='uq_member_alias_kind_value'),
+    )
+
+
+class VotingUnassignedVote(db.Model):
+    """Votes captured from Meet/screenshots/share-links whose identity is not yet linked to a User."""
+    __tablename__ = 'voting_unassigned_votes'
+    id = db.Column(db.Integer, primary_key=True)
+    recommendation_id = db.Column(db.Integer, db.ForeignKey('purchase_recommendations.id', ondelete='CASCADE'),
+                                  nullable=False, index=True)
+    raw_name = db.Column(db.String(255), nullable=False, default='')
+    raw_email = db.Column(db.String(255), nullable=True)
+    choice = db.Column(db.String(20), nullable=False)  # 'buy', 'watchlist', 'not_interested', 'neutral'
+    source = db.Column(db.String(30), nullable=False, default='extension')
+    round_no = db.Column(db.Integer, nullable=True)
+    # 'pending_ai', 'unassigned', 'flagged', 'resolved'
+    status = db.Column(db.String(20), nullable=False, default='unassigned', index=True)
+    suggested_user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    confidence = db.Column(db.Float, nullable=True)
+    ai_reason = db.Column(db.String(255), nullable=True)
+    resolved_user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    comment_body = db.Column(db.String(1000), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    suggested_user = db.relationship('User', foreign_keys=[suggested_user_id])
+    resolved_user = db.relationship('User', foreign_keys=[resolved_user_id])
+
+
+class VotingCaptureBatch(db.Model):
+    """Async processing tracker for screenshot imports and Meet extension captures."""
+    __tablename__ = 'voting_capture_batches'
+    id = db.Column(db.Integer, primary_key=True)
+    recommendation_id = db.Column(db.Integer, db.ForeignKey('purchase_recommendations.id', ondelete='CASCADE'),
+                                  nullable=False, index=True)
+    source = db.Column(db.String(30), nullable=False, default='screenshot')
+    status = db.Column(db.String(20), nullable=False, default='processing', index=True)
+    created_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    summary = db.Column(db.JSON, nullable=False, default=dict)
+    error_message = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    completed_at = db.Column(db.DateTime, nullable=True)
+
+
+class VotingExtensionToken(db.Model):
+    """Personal bearer token for the Chrome/Firefox Google Meet voting extension."""
+    __tablename__ = 'voting_extension_tokens'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    token_hash = db.Column(db.String(128), unique=True, nullable=False, index=True)
+    label = db.Column(db.String(100), nullable=False, default='Meet extension')
+    last_used_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    revoked_at = db.Column(db.DateTime, nullable=True)
+    user = db.relationship('User')
 
 
 class PurchaseRecommendationEvent(db.Model):
